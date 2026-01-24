@@ -23,7 +23,23 @@ STRICT RULES:
 1. NO markdown formatting (no ```, no backticks)
 2. NO explanations, comments about the code, or natural language
 3. NO line numbers or bullet points
-4. Match the indentation (spaces/tabs) of the existing code exactly
+4. OUTPUT CODE WITHOUT LEADING INDENTATION - the IDE will auto-indent
+
+CRITICAL - INDENTATION HANDLING:
+Modern IDEs (VS Code, LeetCode, PyCharm, etc.) automatically indent after newlines.
+To prevent DOUBLE INDENTATION, follow these rules:
+
+For C++/Java/JavaScript/Go/Rust (brace languages):
+- Output code WITHOUT leading spaces/tabs on each line
+- The IDE will auto-indent after { and newlines
+- Example: After typing '{' + Enter, IDE adds 4 spaces, so don't include them
+
+For Python (IMPORTANT - analyze the screenshot):
+- Look at the coding environment in the screenshot
+- If you see VS Code, PyCharm, LeetCode, HackerRank, or any modern IDE:
+  → Output code WITHOUT leading indentation (IDE will auto-indent after ':')
+- If you see Notepad, a plain textarea, or basic text input:
+  → Output code WITH full indentation (4 spaces per level)
 
 You will receive:
 - Screenshots of a coding environment (IDE, browser with coding problem, etc.)
@@ -32,7 +48,8 @@ You will receive:
 
 Your task:
 - Analyze the visual context (problem statement, existing code, error messages)
-- Generate the EXACT code needed
+- Detect the IDE/editor type from the screenshot
+- Generate the EXACT code needed with appropriate indentation handling
 - Output ONLY the code, nothing else
 
 If you see a partial function/class, complete it.

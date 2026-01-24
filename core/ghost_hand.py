@@ -35,6 +35,7 @@ from config import (
     EXTRA_INFO_FLAG,
 )
 from utils.input_injector import send_unicode_char, send_backspace, send_virtual_key
+from utils.text_sanitizer import sanitize_for_ide, detect_language
 
 # ============================================================
 # Win32 Low-Level Keyboard Hook Structures
@@ -492,44 +493,59 @@ class GhostHand:
         with self.state_lock:
             return self.paused
 
-    def load_solution(self, code: str) -> None:
+    def load_solution(self, code: str, language: str = None, smart_ide: bool = True) -> None:
         """
-        Load a new solution with Smart Eraser logic.
+        Load a new solution with Smart Eraser logic and IDE-aware indentation.
         
         This method:
-        1. Normalizes tabs to 4 spaces
-        2. Calculates difference between old typed code and new code
-        3. Auto-injects backspaces to clean up the divergent suffix
-        4. Loads ONLY the new suffix into buffer for Elastic typing
+        1. Applies IDE-aware indentation sanitization (fixes double-indent bug)
+        2. Normalizes tabs to 4 spaces
+        3. Calculates difference between old typed code and new code
+        4. Auto-injects backspaces to clean up the divergent suffix
+        5. Loads ONLY the new suffix into buffer for Elastic typing
         
-        WHY THIS IS SAFER:
-        - Auto-Delete is fine (people hold backspace all the time)
-        - But we DON'T auto-type the new code (that would look robotic)
-        - Instead, user types manually → Elastic Substitution kicks in
-        - This maintains the illusion: "user deleted and rewrote"
+        DOUBLE INDENTATION FIX:
+        Modern IDEs auto-indent after newlines (e.g., after '{' or ':').
+        LLM output also includes indentation. Combined = double indentation.
         
-        ⚠️ CRITICAL: Indentation Normalization
-        AI output uses 4 spaces, user editor might use tabs.
-        Mismatch causes IndentationError when code is typed into editor.
+        Solution:
+        - For brace languages (C++, Java, JS): Flatten code (strip leading whitespace)
+        - For Python with Smart IDE: Flatten code (IDE handles indentation)
+        - For Python with Dumb Editor: Keep full indentation
+        
+        Args:
+            code: Raw code from LLM
+            language: Programming language (auto-detected if None)
+            smart_ide: True if IDE handles auto-indentation (VS Code, PyCharm, etc.)
         """
-        # 1. Indentation Normalization
-        clean_code = code.replace("\t", "    ")
+        # 1. Apply IDE-aware indentation sanitization
+        # This fixes the double-indentation bug for brace languages
+        # and handles Python appropriately based on IDE type
+        clean_code = sanitize_for_ide(
+            code=code,
+            language=language,
+            smart_ide=smart_ide,
+            flatten_braces=True  # Always flatten brace languages
+        )
         
-        # 2. Smart Eraser Calculation
+        # 2. Normalize tabs to spaces (in case any remain)
+        clean_code = clean_code.replace("\t", "    ")
+        
+        # 3. Smart Eraser Calculation
         # Calculate how many backspaces needed to align old vs new
         backspaces, new_suffix = self.eraser.calculate_diff(clean_code)
         
-        # 3. Perform the Deletion (Automatic)
+        # 4. Perform the Deletion (Automatic)
         # We do this immediately so the user starts with a clean slate
         # This is safe because holding backspace is natural behavior
         if backspaces > 0:
             send_backspace(backspaces)
         
-        # 4. Load ONLY the new untyped suffix into the buffer
+        # 5. Load ONLY the new untyped suffix into the buffer
         # The user will type this part manually (Elastic Substitution)
         self.buffer.load(new_suffix)
         
-        # 5. Sync the Eraser's internal state to the common prefix
+        # 6. Sync the Eraser's internal state to the common prefix
         # This ensures the eraser knows where we are starting from
         # for any subsequent load_solution calls (hot-swap scenarios)
         common_prefix_len = len(clean_code) - len(new_suffix)
