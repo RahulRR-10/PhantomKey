@@ -1422,7 +1422,7 @@ def test_no_focus_loss():
 
 ---
 
-## PHASE 4: Context Intelligence & AI Integration
+## PHASE 4: Context Intelligence & Azure OpenAI Integration
 
 ### 4.1 — Build `ai/prompt_engine.py`
 
@@ -1445,7 +1445,7 @@ def test_no_focus_loss():
    """
 
    def build_prompt(images: list[str], ghost_state: str, audio_context: str) -> list[dict]:
-       # Construct messages array for API
+       # Construct messages array for Azure OpenAI API
        pass
    ````
 
@@ -1457,7 +1457,7 @@ def test_no_focus_loss():
            self.system_prompt = SYSTEM_PROMPT
 
        def build_vision_request(self, images: list[str], context: str) -> list[dict]:
-           # Build multi-image message format
+           # Build multi-image message format for Azure OpenAI
 
        def build_text_request(self, instruction: str, code_context: str) -> list[dict]:
            # Text-only request format
@@ -1468,17 +1468,65 @@ def test_no_focus_loss():
 #### Components to Code:
 
 ```python
+from openai import AzureOpenAI
+
 class AIClient:
-    def __init__(self, api_key: str, model: str = "gpt-4o"):
-        self.client = openai.OpenAI(api_key=api_key)
-        self.model = model
+    def __init__(
+        self, 
+        api_key: str,
+        endpoint: str,
+        deployment_name: str,
+        api_version: str = "2024-02-15-preview"
+    ):
+        """
+        Initialize Azure OpenAI client for GPT-4o.
+        
+        Args:
+            api_key: Azure OpenAI API key
+            endpoint: Azure OpenAI endpoint URL (e.g., https://your-resource.openai.azure.com/)
+            deployment_name: Name of your GPT-4o deployment
+            api_version: API version (default supports vision)
+        """
+        self.client = AzureOpenAI(
+            api_key=api_key,
+            api_version=api_version,
+            azure_endpoint=endpoint
+        )
+        self.deployment_name = deployment_name
 
     async def generate(self, messages: list[dict]) -> str:
+        """
+        Call Azure OpenAI API asynchronously, return raw text.
+        Strips any accidental markdown.
+        """
         # Call API, return raw text
         # Strip any accidental markdown
 
     def generate_sync(self, messages: list[dict]) -> str:
+        """
+        Synchronous version for Azure OpenAI API.
+        """
         # Synchronous version
+```
+
+**Configuration Setup:**
+
+Create a `.env` file or config:
+
+```python
+# config/azure_config.py
+
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+AZURE_OPENAI_CONFIG = {
+    "api_key": os.getenv("AZURE_OPENAI_API_KEY"),
+    "endpoint": os.getenv("AZURE_OPENAI_ENDPOINT"),  # e.g., https://your-resource.openai.azure.com/
+    "deployment_name": os.getenv("AZURE_OPENAI_DEPLOYMENT"),  # Your GPT-4o deployment name
+    "api_version": "2024-02-15-preview"  # Supports vision
+}
 ```
 
 ### 4.3 — Build `core/context_brain.py`
@@ -1500,7 +1548,7 @@ class AIClient:
            # Add AI response
 
        def get_history(self) -> list[dict]:
-           # Return formatted for API
+           # Return formatted for Azure OpenAI API
 
        def clear(self):
            self.history = []
@@ -1533,7 +1581,7 @@ class AIClient:
 
        async def process_evidence(self, images: list[str], audio_context: str = "") -> str:
            # 1. Build prompt with images + ghost state + audio
-           # 2. Call AI
+           # 2. Call Azure OpenAI
            # 3. Sanitize response
            # 4. Update memory
            # 5. Return code
@@ -1578,6 +1626,8 @@ def sanitize_code(raw_output: str) -> str:
 ````python
 # tests/test_ai_integration.py
 
+from config.azure_config import AZURE_OPENAI_CONFIG
+
 def test_sanitizer():
     raw = "```python\ndef foo():\n    pass\n```"
     clean = sanitize_code(raw)
@@ -1598,9 +1648,22 @@ def test_session_memory():
     mem.add_assistant_turn("code 2")
     # Verify truncation
 
+def test_azure_client():
+    # Test Azure OpenAI client initialization
+    client = AIClient(
+        api_key=AZURE_OPENAI_CONFIG["api_key"],
+        endpoint=AZURE_OPENAI_CONFIG["endpoint"],
+        deployment_name=AZURE_OPENAI_CONFIG["deployment_name"]
+    )
+    # Test with simple prompt
+
 def test_api_call():
-    # Mock or real API test
-    client = AIClient(api_key="test")
+    # Mock or real Azure OpenAI API test
+    client = AIClient(
+        api_key="test_key",
+        endpoint="https://test.openai.azure.com/",
+        deployment_name="gpt-4o"
+    )
     # Test with simple prompt
 
 def test_context_fusion():
@@ -1613,10 +1676,19 @@ def test_context_fusion():
 
 **Validation Criteria:**
 
+- [ ] Azure OpenAI client properly configured with endpoint and deployment
+- [ ] Vision API calls work with GPT-4o deployment
 - [ ] Markdown stripped from all outputs
 - [ ] Session memory persists across calls
 - [ ] Ghost state included in prompts
 - [ ] API returns clean code
+
+**Azure-Specific Notes:**
+
+1. **Image Format**: Azure OpenAI accepts images as base64 or URLs in the same format as OpenAI
+2. **Rate Limits**: Check your Azure deployment's TPM (tokens per minute) limits
+3. **API Version**: Use `2024-02-15-preview` or later for vision support
+4. **Deployment Name**: Must match your Azure deployment, not the model name
 
 ---
 
