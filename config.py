@@ -10,8 +10,8 @@ Global constants and settings for the PhantomKey system.
 # These values control the human-like typing simulation
 # Random delays between keystrokes create natural typing patterns
 
-TYPING_DELAY_MIN = 0.03          # Minimum delay between keystrokes (seconds)
-TYPING_DELAY_MAX = 0.08          # Maximum delay between keystrokes (seconds)
+TYPING_DELAY_MIN = 0.05          # Minimum delay between keystrokes (seconds) - increased for reliability
+TYPING_DELAY_MAX = 0.12          # Maximum delay between keystrokes (seconds) - increased for reliability
 
 # Natural pause ranges (for punctuation, thinking, etc.)
 PAUSE_DELAY_MIN = 0.2            # Minimum pause delay (seconds)

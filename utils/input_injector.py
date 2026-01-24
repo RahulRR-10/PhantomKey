@@ -228,6 +228,10 @@ def send_key_by_vk(vk_code: int, press: bool = True, release: bool = True) -> bo
         inp = _create_keyboard_input(scancode, flags)
         success = success and _send_input_event(inp)
     
+    # Small delay between press and release for reliability
+    if press and release:
+        time.sleep(0.002)  # 2ms (increased for reliability)
+    
     if release:
         inp = _create_keyboard_input(scancode, flags | KEYEVENTF_KEYUP)
         success = success and _send_input_event(inp)
@@ -268,6 +272,8 @@ def send_key(char: str, press: bool = True, release: bool = True) -> bool:
         shift_scan = _vk_to_scancode(VK_SHIFT)
         inp = _create_keyboard_input(shift_scan, 0)
         success = success and _send_input_event(inp)
+        # CRITICAL FIX: Small delay to ensure Shift is registered before the character
+        time.sleep(0.002)  # 2ms delay (increased for reliability)
     
     # Send the actual key
     flags = 0
@@ -277,6 +283,10 @@ def send_key(char: str, press: bool = True, release: bool = True) -> bool:
     if press:
         inp = _create_keyboard_input(scancode, flags)
         success = success and _send_input_event(inp)
+    
+    # Small delay between press and release for reliability
+    if press and release:
+        time.sleep(0.002)  # 2ms (increased for reliability)
     
     if release:
         inp = _create_keyboard_input(scancode, flags | KEYEVENTF_KEYUP)
@@ -339,6 +349,10 @@ def send_string(text: str, min_delay: float = None, max_delay: float = None) -> 
         min_delay = TYPING_DELAY_MIN
     if max_delay is None:
         max_delay = TYPING_DELAY_MAX
+    
+    # CRITICAL FIX: Longer initial delay to ensure target window is fully ready
+    # This prevents the first character from being dropped
+    time.sleep(0.05)  # 50ms initial delay (increased from 5ms)
     
     success = True
     
