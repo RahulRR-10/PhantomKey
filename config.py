@@ -44,3 +44,25 @@ TYPING_DELAY_MIN = 0.03
 TYPING_DELAY_MAX = 0.08
 PAUSE_DELAY_MIN = 0.2
 PAUSE_DELAY_MAX = 0.6
+
+# ============================================================
+# Win32 Hotkey Constants (RegisterHotKey API)
+# ============================================================
+WM_HOTKEY = 0x0312
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_NOREPEAT = 0x4000              # Prevents repeat when held
+
+# Virtual Key Codes for Hotkeys
+VK_C = 0x43                        # 'C' key
+VK_D = 0x44                        # 'D' key
+VK_K = 0x4B                        # 'K' key
+
+# ============================================================
+# Win32 Mouse Hook Constants
+# ============================================================
+WH_MOUSE_LL = 14
+WM_LBUTTONDOWN = 0x0201            # Left mouse button down
+WM_RBUTTONDOWN = 0x0204            # Right mouse button down
+WM_MBUTTONDOWN = 0x0207            # Middle mouse button down
