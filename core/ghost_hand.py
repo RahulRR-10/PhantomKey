@@ -1,0 +1,536 @@
+# ============================================================
+# PhantomKey v6.0 - Ghost Hand Motor Control Module
+# ============================================================
+# Implements keystroke interception and substitution using
+# Windows Low-Level Keyboard Hook (WH_KEYBOARD_LL).
+#
+# Architecture:
+# 1. Installs system-wide keyboard hook via SetWindowsHookExW
+# 2. Intercepts all keystrokes in callback before they reach apps
+# 3. Suppresses original keystrokes by returning 1
+# 4. Injects substituted characters from solution buffer
+# 5. Runs Windows message loop to keep hook active
+# ============================================================
+
+import ctypes
+from ctypes import wintypes
+import threading
+import time
+import sys
+import os
+
+# Add parent directory to path for imports
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from config import (
+    WH_KEYBOARD_LL,
+    WM_KEYDOWN,
+    WM_KEYUP,
+    WM_SYSKEYDOWN,
+    WM_SYSKEYUP,
+    WM_QUIT,
+    VK_CONTROL,
+    VK_SHIFT,
+    VK_MENU,
+    EXTRA_INFO_FLAG,
+)
+from utils.input_injector import send_unicode_char, send_backspace, send_virtual_key
+
+# ============================================================
+# Win32 Low-Level Keyboard Hook Structures
+# ============================================================
+
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    """
+    Structure containing information about a low-level keyboard input event.
+    Received by the LowLevelKeyboardProc callback.
+    """
+    _fields_ = [
+        ("vkCode", wintypes.DWORD),       # Virtual key code
+        ("scanCode", wintypes.DWORD),     # Hardware scan code
+        ("flags", wintypes.DWORD),        # Event flags
+        ("time", wintypes.DWORD),         # Timestamp
+        ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong))  # Extra info
+    ]
+
+
+# ============================================================
+# Win32 API Function Bindings
+# ============================================================
+
+user32 = ctypes.windll.user32
+kernel32 = ctypes.windll.kernel32
+
+# Hook callback function type: LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam)
+HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+
+# SetWindowsHookExW: Installs a hook procedure
+SetWindowsHookExW = user32.SetWindowsHookExW
+SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
+SetWindowsHookExW.restype = wintypes.HHOOK
+
+# UnhookWindowsHookEx: Removes a hook procedure
+UnhookWindowsHookEx = user32.UnhookWindowsHookEx
+UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
+UnhookWindowsHookEx.restype = wintypes.BOOL
+
+# CallNextHookEx: Passes hook info to next hook in chain
+CallNextHookEx = user32.CallNextHookEx
+CallNextHookEx.argtypes = [wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+CallNextHookEx.restype = ctypes.c_long
+
+# GetModuleHandleW: Gets module handle
+GetModuleHandleW = kernel32.GetModuleHandleW
+GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+GetModuleHandleW.restype = wintypes.HMODULE
+
+# GetCurrentThreadId: Gets current thread ID
+GetCurrentThreadId = kernel32.GetCurrentThreadId
+GetCurrentThreadId.argtypes = []
+GetCurrentThreadId.restype = wintypes.DWORD
+
+# Message loop functions
+GetMessageW = user32.GetMessageW
+TranslateMessage = user32.TranslateMessage
+DispatchMessageW = user32.DispatchMessageW
+PostThreadMessageW = user32.PostThreadMessageW
+
+
+# ============================================================
+# SolutionBuffer Class
+# ============================================================
+
+class SolutionBuffer:
+    """
+    Thread-safe buffer holding the solution code to be typed.
+    Characters are popped one at a time as user presses keys.
+    """
+
+    def __init__(self):
+        self.buffer = ""           # Pending characters to type
+        self.cursor_pos = 0        # Current position in buffer
+        self.lock = threading.Lock()
+
+    def load(self, text: str) -> None:
+        """Load new solution text into buffer."""
+        with self.lock:
+            self.buffer = text
+            self.cursor_pos = 0
+
+    def pop_char(self) -> str | None:
+        """
+        Pop and return the next character from buffer.
+        Returns None if buffer is exhausted.
+        """
+        with self.lock:
+            if self.cursor_pos < len(self.buffer):
+                char = self.buffer[self.cursor_pos]
+                self.cursor_pos += 1
+                return char
+            return None
+
+    def peek_char(self) -> str | None:
+        """Peek at next character without consuming it."""
+        with self.lock:
+            if self.cursor_pos < len(self.buffer):
+                return self.buffer[self.cursor_pos]
+            return None
+
+    def clear(self) -> None:
+        """Clear the buffer."""
+        with self.lock:
+            self.buffer = ""
+            self.cursor_pos = 0
+
+    def is_empty(self) -> bool:
+        """Check if buffer has no more characters."""
+        with self.lock:
+            return self.cursor_pos >= len(self.buffer)
+
+    def get_remaining(self) -> str:
+        """Get remaining untyped text."""
+        with self.lock:
+            return self.buffer[self.cursor_pos:]
+
+    def get_typed(self) -> str:
+        """Get text that has been typed so far."""
+        with self.lock:
+            return self.buffer[:self.cursor_pos]
+
+
+# ============================================================
+# VacuumState Class
+# ============================================================
+
+class VacuumState:
+    """
+    Vacuum mode: When buffer is empty, absorb (suppress) all keystrokes.
+    This prevents user's random typing from appearing while AI is thinking.
+    """
+
+    def __init__(self):
+        self.active = True         # Vacuum is active when no solution loaded
+
+    def should_absorb(self, buffer: SolutionBuffer) -> bool:
+        """
+        Determine if keystroke should be absorbed (suppressed).
+        Returns True if buffer is empty (AI thinking state).
+        """
+        return buffer.is_empty()
+
+    def absorb_keystroke(self) -> int:
+        """
+        Absorb the keystroke by returning 1 (suppresses the key).
+        The hook callback returns 1 instead of calling CallNextHookEx.
+        """
+        return 1  # Suppress the keystroke
+
+
+# ============================================================
+# SmartEraser Class
+# ============================================================
+
+class SmartEraser:
+    """
+    Calculates minimal edits to transform current typed code into new code.
+    Uses simple suffix matching to determine backspaces needed.
+    """
+
+    def __init__(self):
+        self.current_code = ""     # What's currently "typed" in the editor
+
+    def calculate_diff(self, new_code: str) -> tuple[int, str]:
+        """
+        Calculate the difference between current and new code.
+
+        Returns:
+            (backspaces_needed, new_text_to_inject)
+
+        Strategy: Find longest common prefix, backspace the rest,
+        then inject the new suffix.
+        """
+        # Find common prefix length
+        common_len = 0
+        min_len = min(len(self.current_code), len(new_code))
+
+        for i in range(min_len):
+            if self.current_code[i] == new_code[i]:
+                common_len += 1
+            else:
+                break
+
+        # Characters to delete from current code
+        backspaces = len(self.current_code) - common_len
+
+        # New characters to add
+        new_text = new_code[common_len:]
+
+        return (backspaces, new_text)
+
+    def apply_correction(self, new_code: str) -> None:
+        """
+        Apply correction by sending backspaces and new text.
+        Updates current_code tracking.
+        """
+        backspaces, new_text = self.calculate_diff(new_code)
+
+        # Send backspaces
+        if backspaces > 0:
+            send_backspace(backspaces)
+
+        # Send new text character by character
+        for char in new_text:
+            send_unicode_char(char)
+            time.sleep(0.02)  # Small delay for reliability
+
+        # Update tracking
+        self.current_code = new_code
+
+    def update(self, typed_char: str) -> None:
+        """Update tracking when a character is typed."""
+        self.current_code += typed_char
+
+    def reset(self) -> None:
+        """Reset the eraser state."""
+        self.current_code = ""
+
+
+# ============================================================
+# GhostHand Main Controller
+# ============================================================
+
+class GhostHand:
+    """
+    Main controller for keystroke interception and substitution.
+
+    Uses Windows Low-Level Keyboard Hook (WH_KEYBOARD_LL) to:
+    1. Intercept all keystrokes before they reach applications
+    2. Suppress original keystrokes (return 1 from callback)
+    3. Inject substituted characters from solution buffer
+
+    The hook runs in a dedicated thread with its own message loop.
+    """
+
+    def __init__(self):
+        self.buffer = SolutionBuffer()
+        self.vacuum = VacuumState()
+        self.eraser = SmartEraser()
+
+        self.hook_handle = None
+        self.hook_thread = None
+        self.hook_thread_id = None
+        self.running = False
+        self.paused = False
+
+        # Store callback reference to prevent garbage collection
+        self._callback = None
+
+        # Lock for thread-safe state changes
+        self.state_lock = threading.Lock()
+
+    def _is_our_injection(self, kb_struct: KBDLLHOOKSTRUCT) -> bool:
+        """
+        Check if this keystroke was injected by us (not user).
+        We mark our injections with EXTRA_INFO_FLAG in dwExtraInfo.
+        """
+        try:
+            if kb_struct.dwExtraInfo:
+                extra_info = kb_struct.dwExtraInfo.contents.value
+                return extra_info == EXTRA_INFO_FLAG
+        except:
+            pass
+        return False
+
+    def _keyboard_callback(self, nCode: int, wParam: int, lParam: int) -> int:
+        """
+        Low-level keyboard hook callback.
+
+        Called for every keystroke in the system.
+
+        Args:
+            nCode: Hook code (if < 0, must call CallNextHookEx)
+            wParam: Message type (WM_KEYDOWN, WM_KEYUP, etc.)
+            lParam: Pointer to KBDLLHOOKSTRUCT
+
+        Returns:
+            1 to suppress keystroke, or CallNextHookEx result to pass through
+        """
+        # If nCode < 0, we must pass to next hook
+        if nCode < 0:
+            return CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
+
+        # Get keyboard event data
+        kb_struct = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+
+        # ============================================================
+        # CRITICAL: Ignore our own injected keystrokes
+        # ============================================================
+        # If we don't check this, we create an infinite loop:
+        # Hook intercepts → Injects char → Hook intercepts injection → Injects again...
+        if self._is_our_injection(kb_struct):
+            return CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
+
+        # Only process key-down events (not key-up)
+        if wParam not in (WM_KEYDOWN, WM_SYSKEYDOWN):
+            return CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
+
+        # ============================================================
+        # Check if paused - pass through all keystrokes
+        # ============================================================
+        with self.state_lock:
+            if self.paused:
+                return CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
+
+        # ============================================================
+        # Check for modifier keys - pass through (Alt, Ctrl, Shift)
+        # ============================================================
+        vk_code = kb_struct.vkCode
+        # VK_CONTROL=0x11, VK_SHIFT=0x10, VK_MENU=0x12 (Alt)
+        # Also include left/right variants: 0xA0-0xA5
+        if vk_code in (VK_CONTROL, VK_SHIFT, VK_MENU,
+                       0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5):
+            return CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
+
+        # ============================================================
+        # Vacuum State: Buffer empty → absorb keystroke
+        # ============================================================
+        if self.vacuum.should_absorb(self.buffer):
+            return self.vacuum.absorb_keystroke()  # Returns 1 (suppress)
+
+        # ============================================================
+        # Elastic Substitution: Pop char from buffer and inject
+        # ============================================================
+        next_char = self.buffer.pop_char()
+
+        if next_char is not None:
+            # Handle special characters
+            if next_char == '\n':
+                # Send Enter key for newlines
+                from config import VK_RETURN
+                send_virtual_key(VK_RETURN)
+            elif next_char == '\t':
+                # Send Tab key for tabs (shouldn't happen after normalization)
+                from config import VK_TAB
+                send_virtual_key(VK_TAB)
+            elif next_char == '\r':
+                # Skip carriage returns
+                pass
+            else:
+                # Inject the substituted character
+                send_unicode_char(next_char)
+
+            # Update smart eraser tracking
+            self.eraser.update(next_char)
+
+            # Suppress original keystroke by returning 1
+            return 1
+
+        # Buffer exhausted during this call - vacuum kicks in
+        return self.vacuum.absorb_keystroke()
+
+    def _hook_thread_func(self):
+        """
+        Thread function that installs hook and runs message loop.
+
+        CRITICAL: The hook callback is only called when this thread
+        is pumping messages. Without the message loop, the hook
+        won't receive any callbacks.
+        """
+        # Get current thread ID for posting quit message later
+        self.hook_thread_id = GetCurrentThreadId()
+
+        # Create C-compatible callback function
+        self._callback = HOOKPROC(self._keyboard_callback)
+
+        # Install low-level keyboard hook
+        # hMod=None and dwThreadId=0 means system-wide hook
+        self.hook_handle = SetWindowsHookExW(
+            WH_KEYBOARD_LL,
+            self._callback,
+            GetModuleHandleW(None),
+            0  # 0 = all threads (system-wide)
+        )
+
+        if not self.hook_handle:
+            error = ctypes.get_last_error()
+            print(f"Failed to install hook. Error: {error}")
+            return
+
+        # ============================================================
+        # Message Loop - REQUIRED for hook to receive callbacks
+        # ============================================================
+        # Windows low-level hooks work through the message system.
+        # Without this loop, the hook callback is never invoked.
+        msg = wintypes.MSG()
+        while self.running:
+            # GetMessageW blocks until a message is available
+            # Returns 0 on WM_QUIT, -1 on error
+            result = GetMessageW(ctypes.byref(msg), None, 0, 0)
+
+            if result == 0:  # WM_QUIT received
+                break
+            elif result == -1:  # Error
+                break
+            else:
+                TranslateMessage(ctypes.byref(msg))
+                DispatchMessageW(ctypes.byref(msg))
+
+        # Cleanup: Remove the hook
+        if self.hook_handle:
+            UnhookWindowsHookEx(self.hook_handle)
+            self.hook_handle = None
+
+    def start(self) -> None:
+        """Start the Ghost Hand system."""
+        if self.running:
+            return
+
+        self.running = True
+        # Note: Do NOT reset self.paused here - allow starting in paused state
+
+        # Start hook thread
+        self.hook_thread = threading.Thread(
+            target=self._hook_thread_func,
+            daemon=True,
+            name="GhostHand-HookThread"
+        )
+        self.hook_thread.start()
+
+        # Wait a bit for hook to install
+        time.sleep(0.1)
+
+    def stop(self) -> None:
+        """Stop the Ghost Hand system and remove hooks."""
+        if not self.running:
+            return
+
+        self.running = False
+
+        # Post WM_QUIT to hook thread to exit message loop
+        if self.hook_thread_id:
+            PostThreadMessageW(self.hook_thread_id, WM_QUIT, 0, 0)
+
+        # Wait for thread to finish
+        if self.hook_thread and self.hook_thread.is_alive():
+            self.hook_thread.join(timeout=2.0)
+
+        self.hook_thread = None
+        self.hook_thread_id = None
+
+    def pause(self) -> None:
+        """Pause substitution - keystrokes pass through normally."""
+        with self.state_lock:
+            self.paused = True
+
+    def resume(self) -> None:
+        """Resume substitution."""
+        with self.state_lock:
+            self.paused = False
+
+    def is_paused(self) -> bool:
+        """Check if currently paused."""
+        with self.state_lock:
+            return self.paused
+
+    def load_solution(self, code: str) -> None:
+        """
+        Load a new solution with Smart Eraser logic.
+        
+        This method:
+        1. Normalizes tabs to 4 spaces
+        2. Calculates difference between old typed code and new code
+        3. Auto-injects backspaces to clean up the divergent suffix
+        4. Loads ONLY the new suffix into buffer for Elastic typing
+        
+        WHY THIS IS SAFER:
+        - Auto-Delete is fine (people hold backspace all the time)
+        - But we DON'T auto-type the new code (that would look robotic)
+        - Instead, user types manually → Elastic Substitution kicks in
+        - This maintains the illusion: "user deleted and rewrote"
+        
+        ⚠️ CRITICAL: Indentation Normalization
+        AI output uses 4 spaces, user editor might use tabs.
+        Mismatch causes IndentationError when code is typed into editor.
+        """
+        # 1. Indentation Normalization
+        clean_code = code.replace("\t", "    ")
+        
+        # 2. Smart Eraser Calculation
+        # Calculate how many backspaces needed to align old vs new
+        backspaces, new_suffix = self.eraser.calculate_diff(clean_code)
+        
+        # 3. Perform the Deletion (Automatic)
+        # We do this immediately so the user starts with a clean slate
+        # This is safe because holding backspace is natural behavior
+        if backspaces > 0:
+            send_backspace(backspaces)
+        
+        # 4. Load ONLY the new untyped suffix into the buffer
+        # The user will type this part manually (Elastic Substitution)
+        self.buffer.load(new_suffix)
+        
+        # 5. Sync the Eraser's internal state to the common prefix
+        # This ensures the eraser knows where we are starting from
+        # for any subsequent load_solution calls (hot-swap scenarios)
+        common_prefix_len = len(clean_code) - len(new_suffix)
+        self.eraser.current_code = clean_code[:common_prefix_len]
