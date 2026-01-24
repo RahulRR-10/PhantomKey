@@ -1692,771 +1692,617 @@ def test_context_fusion():
 
 ---
 
-## PHASE 5: Audio Sentry System
 
-### 5.1 — Build `core/audio_sentry.py`
-
-#### Components to Code:
-
-1. **`AudioStream` Class**
-
-   ```python
-   class AudioStream:
-       def __init__(self, device_id, sample_rate=16000):
-           self.device_id = device_id
-           self.sample_rate = sample_rate
-           self.buffer = queue.Queue()
-           self.running = False
-
-       def start(self):
-           # Start capture thread
-
-       def stop(self):
-           self.running = False
-
-       def get_chunk(self, duration_sec=3) -> np.ndarray:
-           # Return audio chunk for transcription
-   ```
-
-2. **`LoopbackCapture` (System Audio)**
-
-   ```python
-   class LoopbackCapture(AudioStream):
-       def __init__(self):
-           # Use soundcard to get default loopback
-           import soundcard as sc
-           loopback = sc.default_speaker()
-           # Configure for loopback recording
-   ```
-
-3. **`MicrophoneCapture` (User Whispers)**
-
-   ```python
-   class MicrophoneCapture(AudioStream):
-       def __init__(self):
-           # Use soundcard to get default mic
-           import soundcard as sc
-           mic = sc.default_microphone()
-   ```
-
-4. **`Transcriber` Class**
-
-   ```python
-   class Transcriber:
-       def __init__(self):
-           from faster_whisper import WhisperModel
-           self.model = WhisperModel(
-               "tiny.en",
-               device="cpu",
-               compute_type="int8"
-           )
-
-       def transcribe(self, audio: np.ndarray) -> str:
-           segments, _ = self.model.transcribe(
-               audio,
-               beam_size=1,
-               language="en"
-           )
-           return " ".join([s.text for s in segments])
-   ```
-
-5. **`DensityFilter` Class**
-
-   ```python
-   class DensityFilter:
-       TIER_A = {"hash map": 5, "binary search": 5, "optimize": 5, "time complexity": 5, "space complexity": 5, "edge case": 4, "recursive": 4, "iterative": 4}
-       TIER_B = {"change": 2, "fix": 2, "modify": 2, "update": 2, "add": 2, "remove": 2}
-       THRESHOLD = 7
-
-       def __init__(self):
-           pass
-
-       def calculate_score(self, text: str) -> int:
-           score = 0
-           text_lower = text.lower()
-           for phrase, points in {**self.TIER_A, **self.TIER_B}.items():
-               if phrase in text_lower:
-                   score += points
-           return score
-
-       def should_trigger(self, text: str) -> bool:
-           return self.calculate_score(text) >= self.THRESHOLD
-   ```
-
-6. **`ShadowCommander` Class**
-
-   ```python
-   class ShadowCommander:
-       def __init__(self):
-           self.last_command = ""
-
-       def process(self, text: str) -> tuple[bool, str]:
-           # Any non-empty text from user mic = command
-           if text.strip():
-               self.last_command = text.strip()
-               return (True, text.strip())
-           return (False, "")
-   ```
-
-7. **`AudioSentry` Controller**
-
-   ```python
-   class AudioSentry:
-       def __init__(self, on_hot_swap: callable):
-           self.loopback = LoopbackCapture()
-           self.mic = MicrophoneCapture()
-           self.transcriber = Transcriber()
-           self.density_filter = DensityFilter()
-           self.shadow_commander = ShadowCommander()
-           self.on_hot_swap = on_hot_swap
-           self.running = False
-
-       def start(self):
-           # ⚠️ CRITICAL: Daemon Threads for Audio Processing
-           # transcribe() is a heavy, blocking operation (200-500ms)
-           # Running in main loop freezes the application
-           # daemon=True ensures threads die when main program exits
-           self.running = True
-           threading.Thread(target=self._process_loopback, daemon=True).start()
-           threading.Thread(target=self._process_mic, daemon=True).start()
-
-       def stop(self):
-           self.running = False
-
-       def _process_loopback(self):
-           # Continuous loop (runs in daemon thread):
-           while self.running:
-               # 1. Get audio chunk
-               # 2. Transcribe (blocking, but in separate thread)
-               # 3. Check density filter
-               # 4. If triggered, call on_hot_swap
-               pass
-
-       def _process_mic(self):
-           # Continuous loop (runs in daemon thread):
-           while self.running:
-               # 1. Get audio chunk
-               # 2. Transcribe (blocking, but in separate thread)
-               # 3. Shadow commander (always triggers)
-               # 4. Call on_hot_swap
-               pass
-   ```
-
-### 5.2 — Debug Checkpoint: Phase 5
-
-```python
-# tests/test_audio.py
-
-def test_loopback_capture():
-    # Play audio from system
-    # Verify loopback captures it
-    cap = LoopbackCapture()
-    cap.start()
-    time.sleep(2)
-    chunk = cap.get_chunk()
-    assert len(chunk) > 0
-    cap.stop()
-
-def test_mic_capture():
-    # Speak into mic
-    # Verify capture
-    cap = MicrophoneCapture()
-    cap.start()
-    time.sleep(2)
-    chunk = cap.get_chunk()
-    assert len(chunk) > 0
-    cap.stop()
-
-def test_transcriber():
-    trans = Transcriber()
-    # Use test audio file
-    audio = load_test_audio("test_phrase.wav")
-    text = trans.transcribe(audio)
-    assert len(text) > 0
-
-def test_density_filter():
-    df = DensityFilter()
-    assert df.should_trigger("Can you optimize this using a hash map?") == True
-    assert df.should_trigger("How are you doing today?") == False
-    assert df.calculate_score("fix the edge case") == 6  # 2 + 4
-
-def test_shadow_commander():
-    sc = ShadowCommander()
-    triggered, cmd = sc.process("use a dictionary instead")
-    assert triggered == True
-    assert cmd == "use a dictionary instead"
-
-def test_hot_swap_callback():
-    triggered = []
-    def on_swap(text):
-        triggered.append(text)
-
-    sentry = AudioSentry(on_hot_swap=on_swap)
-    # Simulate high-density input
-    # Verify callback fired
-```
-
-**Validation Criteria:**
-
-- [ ] Loopback captures system audio
-- [ ] Mic captures physical input
-- [ ] Transcription latency < 0.5s
-- [ ] Density filter scores correctly
-- [ ] Shadow commander always triggers on mic input
-- [ ] Hot-swap callback fires appropriately
 
 ---
 
-## PHASE 6: Control Protocol & Hotkeys (Pure Win32)
+## PHASE 5: Control Protocol & Win32 Hotkeys
 
-### 6.1 — Build `core/control_protocol.py`
+**Goal:** Implement the trigger system (hotkeys + mouse monitoring) using pure Win32 APIs. This gives you the ability to actually USE your Phases 1-4 work.
 
-#### Overview:
-This phase replaces all `pynput` usage with native Win32 APIs:
-- **Hotkeys:** `RegisterHotKey` API (official Windows hotkey system)
-- **Mouse monitoring:** `WH_MOUSE_LL` low-level hook (same pattern as keyboard hook)
+**Why This First:** You need Alt+D to trigger your AI pipeline. Without this, you can't test anything interactively.
 
-**Why this is better:**
-- `pynput` is a known library with signatures that anti-cheat tools scan for
-- Pure ctypes calls look like standard Windows system activity (undetectable)
-- No "Hook Chain" conflicts from running multiple hook libraries
+---
 
-#### Components to Code:
+### 5.1 — Win32 Constants for Control Protocol
 
-1. **Win32 Constants for Control Protocol**
-
-   ```python
-   # Add to config.py
-   
-   # ============================================================
-   # Win32 Hotkey Constants (RegisterHotKey API)
-   # ============================================================
-   WM_HOTKEY = 0x0312
-   MOD_ALT = 0x0001
-   MOD_CONTROL = 0x0002
-   MOD_SHIFT = 0x0004
-   MOD_NOREPEAT = 0x4000      # Prevents repeat when held
-   
-   # Virtual Key Codes for Hotkeys
-   VK_S = 0x53                 # 'S' key
-   VK_D = 0x44                 # 'D' key
-   VK_K = 0x4B                 # 'K' key
-   
-   # ============================================================
-   # Win32 Mouse Hook Constants
-   # ============================================================
-   WH_MOUSE_LL = 14
-   WM_LBUTTONDOWN = 0x0201     # Left mouse button down
-   WM_RBUTTONDOWN = 0x0204     # Right mouse button down
-   WM_MBUTTONDOWN = 0x0207     # Middle mouse button down
-   ```
-
-2. **`HotkeyManager` Class** _(Using Win32 `RegisterHotKey` API)_
-
-   > **Why RegisterHotKey instead of hooks?**
-   > - It's the official Windows API for global hotkeys
-   > - The OS notifies you directly via `WM_HOTKEY` messages
-   > - No hook installation required (cleaner, lighter)
-   > - Doesn't interfere with GhostHand's keyboard hook
-
-   ```python
-   import ctypes
-   from ctypes import wintypes
-   import threading
-   from config import *
-   
-   user32 = ctypes.windll.user32
-   
-   class HotkeyManager:
-       """
-       Manages global hotkeys using Win32 RegisterHotKey API.
-       
-       This is cleaner than using a keyboard hook because:
-       1. Windows handles the key combination detection
-       2. We just receive WM_HOTKEY messages when triggered
-       3. No conflict with other hooks
-       """
-       
-       # Hotkey IDs (arbitrary, just need to be unique)
-       HOTKEY_ADD_EVIDENCE = 1      # Alt+C
-       HOTKEY_DEPLOY = 2            # Alt+D
-       HOTKEY_KILL = 3              # Ctrl+Shift+K
-       
-       def __init__(self):
-           self.callbacks = {}       # Maps hotkey_id to callback function
-           self.running = False
-           self.thread = None
-           self.thread_id = None
-       
-       def register(self, hotkey_id: int, modifiers: int, vk: int, callback: callable):
-           """
-           Register a hotkey with its callback.
-           
-           Args:
-               hotkey_id: Unique identifier for this hotkey
-               modifiers: MOD_ALT, MOD_CONTROL, MOD_SHIFT (can be OR'd together)
-               vk: Virtual key code (e.g., VK_S, VK_D, VK_K)
-               callback: Function to call when hotkey is pressed
-           """
-           self.callbacks[hotkey_id] = (modifiers, vk, callback)
-       
-       def start(self):
-           """Start the hotkey listener thread."""
-           self.running = True
-           self.thread = threading.Thread(
-               target=self._message_loop,
-               daemon=True,
-               name="HotkeyManager-Thread"
-           )
-           self.thread.start()
-       
-       def _message_loop(self):
-           """
-           Message loop that receives WM_HOTKEY notifications.
-           
-           IMPORTANT: Hotkeys must be registered on the same thread
-           that runs the message loop.
-           """
-           self.thread_id = ctypes.windll.kernel32.GetCurrentThreadId()
-           
-           # Register all hotkeys on this thread
-           for hk_id, (mods, vk, _) in self.callbacks.items():
-               result = user32.RegisterHotKey(None, hk_id, mods | MOD_NOREPEAT, vk)
-               if not result:
-                   error = ctypes.get_last_error()
-                   print(f"Failed to register hotkey ID {hk_id}. Error: {error}")
-           
-           # Message loop
-           msg = wintypes.MSG()
-           while self.running:
-               # GetMessageW blocks until a message arrives
-               result = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
-               
-               if result == 0:  # WM_QUIT
-                   break
-               elif result == -1:  # Error
-                   break
-               
-               # Check for hotkey message
-               if msg.message == WM_HOTKEY:
-                   hk_id = msg.wParam
-                   if hk_id in self.callbacks:
-                       _, _, callback = self.callbacks[hk_id]
-                       # Run callback (Alt+D, Alt+C, etc.)
-                       try:
-                           callback()
-                       except Exception as e:
-                           print(f"Hotkey callback error: {e}")
-               
-               user32.TranslateMessage(ctypes.byref(msg))
-               user32.DispatchMessageW(ctypes.byref(msg))
-           
-           # Cleanup: Unregister all hotkeys
-           for hk_id in self.callbacks:
-               user32.UnregisterHotKey(None, hk_id)
-       
-       def stop(self):
-           """Stop the hotkey listener."""
-           self.running = False
-           # Post WM_QUIT to exit message loop
-           if self.thread_id:
-               user32.PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0)
-           if self.thread and self.thread.is_alive():
-               self.thread.join(timeout=2.0)
-   ```
-
-3. **`TouchInterrupt` Monitor** _(Using Win32 `WH_MOUSE_LL` Hook)_
-
-   > **Why WH_MOUSE_LL instead of pynput?**
-   > - Same pattern as GhostHand's keyboard hook (consistent architecture)
-   > - Pure Win32 API = undetectable
-   > - We only observe clicks (don't suppress), so no interference
-
-   ```python
-   import ctypes
-   from ctypes import wintypes
-   import threading
-   from config import *
-   
-   user32 = ctypes.windll.user32
-   kernel32 = ctypes.windll.kernel32
-   
-   class MSLLHOOKSTRUCT(ctypes.Structure):
-       """Structure for low-level mouse hook data."""
-       _fields_ = [
-           ("pt", wintypes.POINT),      # Mouse position
-           ("mouseData", wintypes.DWORD),
-           ("flags", wintypes.DWORD),
-           ("time", wintypes.DWORD),
-           ("dwExtraInfo", ctypes.c_ulong)
-       ]
-   
-   # Mouse hook callback type
-   MOUSEHOOKPROC = ctypes.WINFUNCTYPE(
-       ctypes.c_long,
-       ctypes.c_int,
-       wintypes.WPARAM,
-       wintypes.LPARAM
-   )
-   
-   class TouchInterrupt:
-       """
-       Monitors for mouse clicks to trigger manual override (pause).
-       
-       Uses WH_MOUSE_LL low-level hook - same pattern as GhostHand's
-       keyboard hook for consistency.
-       
-       IMPORTANT: We do NOT suppress mouse events (always call CallNextHookEx).
-       We only observe clicks to detect when user wants manual control.
-       """
-       
-       def __init__(self, on_interrupt: callable):
-           self.on_interrupt = on_interrupt
-           self.hook_handle = None
-           self.running = False
-           self.interrupted = False
-           self.thread = None
-           self.thread_id = None
-           
-           # Store callback reference to prevent garbage collection
-           self._callback = None
-       
-       def start(self):
-           """Start the mouse monitor thread."""
-           self.running = True
-           self.thread = threading.Thread(
-               target=self._hook_thread,
-               daemon=True,
-               name="TouchInterrupt-Thread"
-           )
-           self.thread.start()
-       
-       def _mouse_callback(self, nCode: int, wParam: int, lParam: int) -> int:
-           """
-           Low-level mouse hook callback.
-           
-           Called for every mouse event in the system.
-           We only care about button-down events to trigger interrupt.
-           """
-           if nCode >= 0:
-               # Check for mouse button down events
-               if wParam in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN):
-                   self._trigger_interrupt()
-           
-           # ALWAYS pass mouse events through (don't block user)
-           return user32.CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
-       
-       def _trigger_interrupt(self):
-           """Trigger the interrupt callback (pause GhostHand)."""
-           if not self.interrupted:
-               self.interrupted = True
-               try:
-                   self.on_interrupt()
-               except Exception as e:
-                   print(f"Interrupt callback error: {e}")
-       
-       def _hook_thread(self):
-           """Thread that installs mouse hook and runs message loop."""
-           self.thread_id = kernel32.GetCurrentThreadId()
-           
-           # Create C-compatible callback
-           self._callback = MOUSEHOOKPROC(self._mouse_callback)
-           
-           # Install low-level mouse hook
-           h_mod = kernel32.GetModuleHandleW(None)
-           self.hook_handle = user32.SetWindowsHookExW(
-               WH_MOUSE_LL,
-               self._callback,
-               h_mod,
-               0  # 0 = all threads (system-wide)
-           )
-           
-           if not self.hook_handle:
-               error = ctypes.get_last_error()
-               print(f"Failed to install mouse hook. Error: {error}")
-               return
-           
-           # Message loop (required for hook to work)
-           msg = wintypes.MSG()
-           while self.running:
-               result = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
-               if result == 0 or result == -1:
-                   break
-               user32.TranslateMessage(ctypes.byref(msg))
-               user32.DispatchMessageW(ctypes.byref(msg))
-           
-           # Cleanup
-           if self.hook_handle:
-               user32.UnhookWindowsHookEx(self.hook_handle)
-               self.hook_handle = None
-       
-       def reset(self):
-           """Reset interrupt state (called after Alt+D resumes)."""
-           self.interrupted = False
-       
-       def stop(self):
-           """Stop the mouse monitor."""
-           self.running = False
-           if self.thread_id:
-               user32.PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0)
-           if self.thread and self.thread.is_alive():
-               self.thread.join(timeout=2.0)
-   ```
-
-4. **`ControlProtocol` Controller**
-
-   ```python
-   from config import *
-   
-   class ControlProtocol:
-       """
-       Orchestrates hotkeys, touch interrupts, and the main deploy pipeline.
-       
-       Now uses pure Win32 APIs:
-       - RegisterHotKey for Alt+C, Alt+D, Ctrl+Shift+K
-       - WH_MOUSE_LL for touch interrupt detection
-       """
-       
-       def __init__(self, ghost_hand, perception, brain, audio_sentry, cleanup):
-           self.ghost_hand = ghost_hand
-           self.perception = perception
-           self.brain = brain
-           self.audio_sentry = audio_sentry
-           self.cleanup = cleanup
-           
-           self.hotkey_manager = HotkeyManager()
-           self.touch_interrupt = TouchInterrupt(
-               on_interrupt=self._on_manual_override
-           )
-       
-       def setup(self):
-           """Register all hotkeys with Win32 RegisterHotKey API."""
-           # Alt+C: Add evidence (screenshot)
-           self.hotkey_manager.register(
-               HotkeyManager.HOTKEY_ADD_EVIDENCE,
-               MOD_ALT,
-               VK_S,
-               self._on_add_evidence
-           )
-           
-           # Alt+D: Deploy (trigger AI pipeline)
-           self.hotkey_manager.register(
-               HotkeyManager.HOTKEY_DEPLOY,
-               MOD_ALT,
-               VK_D,
-               self._on_deploy
-           )
-           
-           # Ctrl+Shift+K: Kill switch
-           self.hotkey_manager.register(
-               HotkeyManager.HOTKEY_KILL,
-               MOD_CONTROL | MOD_SHIFT,
-               VK_K,
-               self._on_kill
-           )
-       
-       def start(self):
-           """Start hotkey listener and touch interrupt monitor."""
-           self.hotkey_manager.start()
-           self.touch_interrupt.start()
-       
-       def stop(self):
-           """Stop all listeners."""
-           self.hotkey_manager.stop()
-           self.touch_interrupt.stop()
-       
-       def _on_add_evidence(self):
-           """Alt+C handler: Capture and stack screenshot."""
-           self.perception.add_evidence()
-           # Optional: play subtle sound/notification
-       
-       def _on_deploy(self):
-           """
-           Alt+D handler: Main deployment pipeline.
-           
-           Flow:
-           1. Pause ghost hand (stop substitution)
-           2. Gather evidence (screenshots)
-           3. Call AI with evidence
-           4. Load solution into buffer
-           5. Resume (user types → elastic substitution)
-           """
-           import asyncio
-           
-           # 1. Pause ghost hand
-           self.ghost_hand.pause()
-           
-           # 2. Get evidence
-           images = self.perception.deploy_evidence()
-           
-           # 3. Get audio context (if any recent)
-           audio_ctx = ""  # From audio sentry's last transcript
-           
-           # 4. Process through brain (async call)
-           # Note: In production, handle this with proper async/await
-           try:
-               loop = asyncio.get_event_loop()
-               if loop.is_running():
-                   # If already in async context, create task
-                   asyncio.create_task(self._async_deploy(images, audio_ctx))
-               else:
-                   # Run synchronously
-                   code = loop.run_until_complete(
-                       self.brain.process_evidence(images, audio_ctx)
-                   )
-                   self._finish_deploy(code)
-           except RuntimeError:
-               # No event loop, create one
-               code = asyncio.run(
-                   self.brain.process_evidence(images, audio_ctx)
-               )
-               self._finish_deploy(code)
-       
-       async def _async_deploy(self, images, audio_ctx):
-           """Async version of deploy for when called from async context."""
-           code = await self.brain.process_evidence(images, audio_ctx)
-           self._finish_deploy(code)
-       
-       def _finish_deploy(self, code: str):
-           """Complete the deploy process after AI returns."""
-           # 5. Load into ghost hand (triggers Smart Eraser)
-           self.ghost_hand.load_solution(code)
-           
-           # 6. Reset touch interrupt and resume
-           self.touch_interrupt.reset()
-           self.ghost_hand.resume()
-       
-       def _on_kill(self):
-           """Ctrl+Shift+K handler: Emergency kill switch."""
-           self.cleanup.execute()
-       
-       def _on_manual_override(self):
-           """Mouse click handler: Pause for manual control."""
-           self.ghost_hand.pause()
-   ```
-
-### 6.2 — Debug Checkpoint: Phase 6
+Add these to `config.py`:
 
 ```python
-# tests/test_control.py
+# ============================================================
+# Win32 Hotkey Constants (RegisterHotKey API)
+# ============================================================
+WM_HOTKEY = 0x0312
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_NOREPEAT = 0x4000      # Prevents repeat when held
+
+# Virtual Key Codes for Hotkeys
+VK_C = 0x43                 # 'C' key
+VK_D = 0x44                 # 'D' key
+VK_K = 0x4B                 # 'K' key
+
+# ============================================================
+# Win32 Mouse Hook Constants
+# ============================================================
+WH_MOUSE_LL = 14
+WM_LBUTTONDOWN = 0x0201     # Left mouse button down
+WM_RBUTTONDOWN = 0x0204     # Right mouse button down
+WM_MBUTTONDOWN = 0x0207     # Middle mouse button down
+```
+
+---
+
+### 5.2 — Build `core/hotkey_manager.py`
+
+**Purpose:** Manage global hotkeys using Win32 `RegisterHotKey` API.
+
+**Why RegisterHotKey?**
+
+- Official Windows API for global hotkeys
+- OS handles key combination detection
+- No hook installation needed (cleaner than WH_KEYBOARD_LL)
+- Doesn't interfere with GhostHand's keyboard hook
+
+```python
+# core/hotkey_manager.py
+
+import ctypes
+from ctypes import wintypes
+import threading
+from config import *
+
+user32 = ctypes.windll.user32
+kernel32 = ctypes.windll.kernel32
+
+class HotkeyManager:
+    """
+    Manages global hotkeys using Win32 RegisterHotKey API.
+    
+    Receives WM_HOTKEY messages when hotkeys are pressed.
+    Runs in dedicated thread with message loop.
+    """
+    
+    # Hotkey IDs (arbitrary, just need to be unique)
+    HOTKEY_ADD_EVIDENCE = 1      # Alt+C
+    HOTKEY_DEPLOY = 2            # Alt+D
+    HOTKEY_KILL = 3              # Ctrl+Shift+K
+    
+    def __init__(self):
+        self.callbacks = {}       # Maps hotkey_id -> (modifiers, vk, callback)
+        self.running = False
+        self.thread = None
+        self.thread_id = None
+    
+    def register(self, hotkey_id: int, modifiers: int, vk: int, callback: callable):
+        """
+        Register a hotkey with its callback.
+        
+        Args:
+            hotkey_id: Unique identifier for this hotkey
+            modifiers: MOD_ALT, MOD_CONTROL, MOD_SHIFT (can be OR'd)
+            vk: Virtual key code (e.g., VK_C, VK_D, VK_K)
+            callback: Function to call when hotkey is pressed
+        """
+        self.callbacks[hotkey_id] = (modifiers, vk, callback)
+    
+    def start(self):
+        """Start the hotkey listener thread."""
+        if self.running:
+            return
+        
+        self.running = True
+        self.thread = threading.Thread(
+            target=self._message_loop,
+            daemon=True,
+            name="HotkeyManager-Thread"
+        )
+        self.thread.start()
+    
+    def _message_loop(self):
+        """
+        Message loop that receives WM_HOTKEY notifications.
+        
+        CRITICAL: Hotkeys must be registered on the same thread
+        that runs the message loop.
+        """
+        self.thread_id = kernel32.GetCurrentThreadId()
+        
+        # Register all hotkeys on this thread
+        for hk_id, (mods, vk, _) in self.callbacks.items():
+            result = user32.RegisterHotKey(
+                None,                    # NULL = current thread
+                hk_id,                   # Hotkey ID
+                mods | MOD_NOREPEAT,     # Modifiers + no-repeat flag
+                vk                       # Virtual key
+            )
+            if not result:
+                error = ctypes.get_last_error()
+                print(f"⚠ Failed to register hotkey ID {hk_id}. Error: {error}")
+                print(f"  (Hotkey may already be in use by another app)")
+        
+        # Message loop
+        msg = wintypes.MSG()
+        while self.running:
+            # GetMessageW blocks until a message arrives
+            result = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+            
+            if result == 0:  # WM_QUIT
+                break
+            elif result == -1:  # Error
+                break
+            
+            # Check for hotkey message
+            if msg.message == WM_HOTKEY:
+                hk_id = msg.wParam
+                if hk_id in self.callbacks:
+                    _, _, callback = self.callbacks[hk_id]
+                    # Run callback in separate thread to avoid blocking message loop
+                    threading.Thread(
+                        target=self._safe_callback,
+                        args=(callback,),
+                        daemon=True
+                    ).start()
+            
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+        
+        # Cleanup: Unregister all hotkeys
+        for hk_id in self.callbacks:
+            user32.UnregisterHotKey(None, hk_id)
+    
+    def _safe_callback(self, callback: callable):
+        """Execute callback with exception handling."""
+        try:
+            callback()
+        except Exception as e:
+            print(f"⚠ Hotkey callback error: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def stop(self):
+        """Stop the hotkey listener."""
+        if not self.running:
+            return
+        
+        self.running = False
+        
+        # Post WM_QUIT to exit message loop
+        if self.thread_id:
+            user32.PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0)
+        
+        # Wait for thread to finish
+        if self.thread and self.thread.is_alive():
+            self.thread.join(timeout=2.0)
+        
+        self.thread = None
+        self.thread_id = None
+```
+
+---
+
+### 5.3 — Build `core/touch_interrupt.py`
+
+**Purpose:** Monitor mouse clicks to detect when user wants manual control (pause GhostHand).
+
+**Why WH_MOUSE_LL?**
+
+- Same pattern as GhostHand's keyboard hook (consistent architecture)
+- Pure Win32 API (undetectable)
+- We only observe clicks (don't suppress), so no interference
+
+```python
+# core/touch_interrupt.py
+
+import ctypes
+from ctypes import wintypes
+import threading
+from config import *
+
+user32 = ctypes.windll.user32
+kernel32 = ctypes.windll.kernel32
+
+class MSLLHOOKSTRUCT(ctypes.Structure):
+    """Structure for low-level mouse hook data."""
+    _fields_ = [
+        ("pt", wintypes.POINT),      # Mouse position (x, y)
+        ("mouseData", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_ulong)
+    ]
+
+# Mouse hook callback type
+MOUSEHOOKPROC = ctypes.WINFUNCTYPE(
+    ctypes.c_long,
+    ctypes.c_int,
+    wintypes.WPARAM,
+    wintypes.LPARAM
+)
+
+class TouchInterrupt:
+    """
+    Monitors for mouse clicks to trigger manual override (pause).
+    
+    Uses WH_MOUSE_LL low-level hook - same pattern as GhostHand's
+    keyboard hook for consistency.
+    
+    IMPORTANT: We do NOT suppress mouse events (always call CallNextHookEx).
+    We only observe clicks to detect when user wants manual control.
+    """
+    
+    def __init__(self, on_interrupt: callable):
+        """
+        Args:
+            on_interrupt: Callback to execute when click detected (e.g., ghost_hand.pause)
+        """
+        self.on_interrupt = on_interrupt
+        self.hook_handle = None
+        self.running = False
+        self.interrupted = False
+        self.thread = None
+        self.thread_id = None
+        
+        # Store callback reference to prevent garbage collection
+        self._callback = None
+    
+    def start(self):
+        """Start the mouse monitor thread."""
+        if self.running:
+            return
+        
+        self.running = True
+        self.thread = threading.Thread(
+            target=self._hook_thread,
+            daemon=True,
+            name="TouchInterrupt-Thread"
+        )
+        self.thread.start()
+    
+    def _mouse_callback(self, nCode: int, wParam: int, lParam: int) -> int:
+        """
+        Low-level mouse hook callback.
+        
+        Called for every mouse event in the system.
+        We only care about button-down events to trigger interrupt.
+        """
+        if nCode >= 0:
+            # Check for mouse button down events
+            if wParam in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN):
+                self._trigger_interrupt()
+        
+        # ALWAYS pass mouse events through (don't block user)
+        return user32.CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
+    
+    def _trigger_interrupt(self):
+        """Trigger the interrupt callback (pause GhostHand)."""
+        if not self.interrupted:
+            self.interrupted = True
+            try:
+                self.on_interrupt()
+            except Exception as e:
+                print(f"⚠ Interrupt callback error: {e}")
+    
+    def _hook_thread(self):
+        """Thread that installs mouse hook and runs message loop."""
+        self.thread_id = kernel32.GetCurrentThreadId()
+        
+        # Create C-compatible callback
+        self._callback = MOUSEHOOKPROC(self._mouse_callback)
+        
+        # Install low-level mouse hook
+        h_mod = kernel32.GetModuleHandleW(None)
+        self.hook_handle = user32.SetWindowsHookExW(
+            WH_MOUSE_LL,
+            self._callback,
+            h_mod,
+            0  # 0 = all threads (system-wide)
+        )
+        
+        if not self.hook_handle:
+            error = ctypes.get_last_error()
+            print(f"⚠ Failed to install mouse hook. Error: {error}")
+            return
+        
+        # Message loop (required for hook to work)
+        msg = wintypes.MSG()
+        while self.running:
+            result = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+            if result == 0 or result == -1:
+                break
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+        
+        # Cleanup
+        if self.hook_handle:
+            user32.UnhookWindowsHookEx(self.hook_handle)
+            self.hook_handle = None
+    
+    def reset(self):
+        """Reset interrupt state (called after Alt+D resumes)."""
+        self.interrupted = False
+    
+    def stop(self):
+        """Stop the mouse monitor."""
+        if not self.running:
+            return
+        
+        self.running = False
+        
+        if self.thread_id:
+            user32.PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0)
+        
+        if self.thread and self.thread.is_alive():
+            self.thread.join(timeout=2.0)
+        
+        self.thread = None
+        self.thread_id = None
+```
+
+---
+
+### 5.4 — Build `core/control_protocol.py`
+
+**Purpose:** Orchestrate all hotkeys and the main deployment pipeline.
+
+```python
+# core/control_protocol.py
+
+import asyncio
+import threading
+from config import *
+from core.hotkey_manager import HotkeyManager
+from core.touch_interrupt import TouchInterrupt
+
+class ControlProtocol:
+    """
+    Orchestrates hotkeys, touch interrupts, and the main deploy pipeline.
+    
+    Pure Win32 implementation:
+    - RegisterHotKey for Alt+C, Alt+D, Ctrl+Shift+K
+    - WH_MOUSE_LL for touch interrupt detection
+    """
+    
+    def __init__(self, ghost_hand, perception, brain, cleanup):
+        """
+        Args:
+            ghost_hand: GhostHand instance
+            perception: StealthPerception instance
+            brain: ContextBrain instance
+            cleanup: Cleanup instance
+        """
+        self.ghost_hand = ghost_hand
+        self.perception = perception
+        self.brain = brain
+        self.cleanup = cleanup
+        
+        self.hotkey_manager = HotkeyManager()
+        self.touch_interrupt = TouchInterrupt(
+            on_interrupt=self._on_manual_override
+        )
+        
+        # Track if deployment is in progress
+        self.deploying = False
+        self.deploy_lock = threading.Lock()
+    
+    def setup(self):
+        """Register all hotkeys with Win32 RegisterHotKey API."""
+        # Alt+C: Add evidence (screenshot)
+        self.hotkey_manager.register(
+            HotkeyManager.HOTKEY_ADD_EVIDENCE,
+            MOD_ALT,
+            VK_C,
+            self._on_add_evidence
+        )
+        
+        # Alt+D: Deploy (trigger AI pipeline)
+        self.hotkey_manager.register(
+            HotkeyManager.HOTKEY_DEPLOY,
+            MOD_ALT,
+            VK_D,
+            self._on_deploy
+        )
+        
+        # Ctrl+Shift+K: Kill switch
+        self.hotkey_manager.register(
+            HotkeyManager.HOTKEY_KILL,
+            MOD_CONTROL | MOD_SHIFT,
+            VK_K,
+            self._on_kill
+        )
+    
+    def start(self):
+        """Start hotkey listener and touch interrupt monitor."""
+        self.hotkey_manager.start()
+        self.touch_interrupt.start()
+        print("✓ Control Protocol active")
+        print("  Alt+C: Capture screenshot")
+        print("  Alt+D: Deploy AI solution")
+        print("  Mouse Click: Pause")
+        print("  Ctrl+Shift+K: Kill")
+    
+    def stop(self):
+        """Stop all listeners."""
+        self.hotkey_manager.stop()
+        self.touch_interrupt.stop()
+    
+    def _on_add_evidence(self):
+        """Alt+C handler: Capture and stack screenshot."""
+        print("📸 Capturing screenshot...")
+        self.perception.add_evidence()
+        print(f"✓ Screenshot added (stack size: {len(self.perception.evidence.stack)})")
+    
+    def _on_deploy(self):
+        """
+        Alt+D handler: Main deployment pipeline.
+        
+        Flow:
+        1. Pause ghost hand (stop substitution)
+        2. Gather evidence (screenshots)
+        3. Call AI with evidence
+        4. Load solution into buffer
+        5. Resume (user types → elastic substitution)
+        """
+        # Prevent multiple simultaneous deployments
+        with self.deploy_lock:
+            if self.deploying:
+                print("⚠ Deployment already in progress...")
+                return
+            self.deploying = True
+        
+        print("\n" + "="*50)
+        print("🚀 DEPLOYING...")
+        print("="*50)
+        
+        try:
+            # 1. Pause ghost hand
+            self.ghost_hand.pause()
+            print("⏸ Ghost Hand paused")
+            
+            # 2. Get evidence
+            images = self.perception.deploy_evidence()
+            print(f"📸 Evidence gathered ({len(images)} image{'s' if len(images) != 1 else ''})")
+            
+            # 3. Get audio context (empty for now - Phase 8 will add this)
+            audio_ctx = ""
+            
+            # 4. Process through brain (async call)
+            print("🧠 Querying AI...")
+            
+            # Handle async in different contexts
+            try:
+                loop = asyncio.get_event_loop()
+                if loop.is_running():
+                    # Already in async context
+                    asyncio.create_task(self._async_deploy(images, audio_ctx))
+                    return  # Will complete asynchronously
+                else:
+                    # No running loop, run synchronously
+                    code = loop.run_until_complete(
+                        self.brain.process_evidence(images, audio_ctx)
+                    )
+                    self._finish_deploy(code)
+            except RuntimeError:
+                # No event loop, create one
+                code = asyncio.run(
+                    self.brain.process_evidence(images, audio_ctx)
+                )
+                self._finish_deploy(code)
+        
+        except Exception as e:
+            print(f"❌ Deployment error: {e}")
+            import traceback
+            traceback.print_exc()
+            
+            # Resume ghost hand even on error
+            self.ghost_hand.resume()
+            with self.deploy_lock:
+                self.deploying = False
+    
+    async def _async_deploy(self, images, audio_ctx):
+        """Async version of deploy for when called from async context."""
+        try:
+            code = await self.brain.process_evidence(images, audio_ctx)
+            self._finish_deploy(code)
+        except Exception as e:
+            print(f"❌ Async deployment error: {e}")
+            self.ghost_hand.resume()
+            with self.deploy_lock:
+                self.deploying = False
+    
+    def _finish_deploy(self, code: str):
+        """Complete the deploy process after AI returns."""
+        try:
+            if not code or not code.strip():
+                print("⚠ AI returned empty code")
+                self.ghost_hand.resume()
+                return
+            
+            print(f"✓ Code received ({len(code)} chars)")
+            
+            # 5. Load into ghost hand (triggers Smart Eraser)
+            self.ghost_hand.load_solution(code)
+            print("✓ Solution loaded into buffer")
+            
+            # 6. Reset touch interrupt and resume
+            self.touch_interrupt.reset()
+            self.ghost_hand.resume()
+            
+            print("▶ Ghost Hand resumed - start typing!")
+            print("="*50 + "\n")
+        
+        finally:
+            with self.deploy_lock:
+                self.deploying = False
+    
+    def _on_kill(self):
+        """Ctrl+Shift+K handler: Emergency kill switch."""
+        print("\n💀 KILL SWITCH ACTIVATED")
+        self.cleanup.execute()
+    
+    def _on_manual_override(self):
+        """Mouse click handler: Pause for manual control."""
+        if not self.deploying:  # Don't interrupt during deployment
+            print("🖱 Mouse click detected - pausing")
+            self.ghost_hand.pause()
+```
+
+---
+
+### 5.5 — Debug Checkpoint: Phase 5
+
+Create `tests/test_control_protocol.py`:
+
+```python
+# tests/test_control_protocol.py
 
 import time
 import ctypes
 from ctypes import wintypes
 from config import *
-from core.control_protocol import HotkeyManager, TouchInterrupt
-from utils.input_injector import send_virtual_key
+from core.hotkey_manager import HotkeyManager
+from core.touch_interrupt import TouchInterrupt
 
 user32 = ctypes.windll.user32
 
-# Helper: Simulate key press via SendInput (for testing hotkeys)
-def simulate_hotkey(modifiers: int, vk: int):
-    """Simulate a hotkey press using SendInput."""
-    from utils.input_injector import INPUT, INPUT_KEYBOARD, KEYBDINPUT, SendInput, KEYEVENTF_KEYUP
+def test_hotkey_manager_basic():
+    """Test HotkeyManager can start and stop."""
+    hm = HotkeyManager()
     
-    inputs = []
-    extra = ctypes.pointer(ctypes.c_ulong(0))  # Not our injection
-    
-    # Press modifiers
-    if modifiers & MOD_CONTROL:
-        ki = KEYBDINPUT(wVk=VK_CONTROL, wScan=0, dwFlags=0, time=0, dwExtraInfo=extra)
-        inp = INPUT(type=INPUT_KEYBOARD)
-        inp.union.ki = ki
-        inputs.append(inp)
-    if modifiers & MOD_SHIFT:
-        ki = KEYBDINPUT(wVk=VK_SHIFT, wScan=0, dwFlags=0, time=0, dwExtraInfo=extra)
-        inp = INPUT(type=INPUT_KEYBOARD)
-        inp.union.ki = ki
-        inputs.append(inp)
-    if modifiers & MOD_ALT:
-        ki = KEYBDINPUT(wVk=VK_MENU, wScan=0, dwFlags=0, time=0, dwExtraInfo=extra)
-        inp = INPUT(type=INPUT_KEYBOARD)
-        inp.union.ki = ki
-        inputs.append(inp)
-    
-    # Press main key
-    ki = KEYBDINPUT(wVk=vk, wScan=0, dwFlags=0, time=0, dwExtraInfo=extra)
-    inp = INPUT(type=INPUT_KEYBOARD)
-    inp.union.ki = ki
-    inputs.append(inp)
-    
-    # Send all key-downs
-    input_array = (INPUT * len(inputs))(*inputs)
-    SendInput(len(inputs), input_array, ctypes.sizeof(INPUT))
-    
-    time.sleep(0.05)
-    
-    # Release all (reverse order)
-    release_inputs = []
-    for inp in reversed(inputs):
-        ki_up = KEYBDINPUT(
-            wVk=inp.union.ki.wVk,
-            wScan=0,
-            dwFlags=KEYEVENTF_KEYUP,
-            time=0,
-            dwExtraInfo=extra
-        )
-        inp_up = INPUT(type=INPUT_KEYBOARD)
-        inp_up.union.ki = ki_up
-        release_inputs.append(inp_up)
-    
-    release_array = (INPUT * len(release_inputs))(*release_inputs)
-    SendInput(len(release_inputs), release_array, ctypes.sizeof(INPUT))
-
-def test_hotkey_registration():
-    """Test RegisterHotKey-based hotkey manager."""
     triggered = []
+    hm.register(
+        HotkeyManager.HOTKEY_ADD_EVIDENCE,
+        MOD_ALT,
+        VK_C,
+        lambda: triggered.append(True)
+    )
     
-    hm = HotkeyManager()
-    hm.register(99, MOD_ALT, 0x54, lambda: triggered.append(True))  # Alt+T (VK_T=0x54)
     hm.start()
-    
-    time.sleep(0.2)  # Wait for registration
-    
-    # Simulate Alt+T
-    simulate_hotkey(MOD_ALT, 0x54)
     time.sleep(0.2)
-    
-    hm.stop()
-    
-    assert len(triggered) >= 1, "Hotkey was not triggered"
-    print("✓ Hotkey registration works")
-
-def test_touch_interrupt():
-    """Test WH_MOUSE_LL-based touch interrupt."""
-    interrupted = []
-    
-    ti = TouchInterrupt(on_interrupt=lambda: interrupted.append(True))
-    ti.start()
-    
-    time.sleep(0.2)  # Wait for hook
-    
-    # Simulate mouse click via SendInput
-    # (In real test, you'd physically click or use mouse_event)
-    print("Click anywhere to test interrupt...")
-    time.sleep(2)  # Give time for manual click
-    
-    ti.stop()
-    
-    if len(interrupted) > 0:
-        print("✓ Touch interrupt works")
-    else:
-        print("⚠ No click detected (manual click required for this test)")
-
-def test_hotkey_manager_start_stop():
-    """Test clean start/stop of hotkey manager."""
-    hm = HotkeyManager()
-    hm.register(1, MOD_ALT, VK_S, lambda: None)
-    
-    hm.start()
-    time.sleep(0.1)
     assert hm.running == True
     
     hm.stop()
-    time.sleep(0.1)
+    time.sleep(0.2)
     assert hm.running == False
     
     print("✓ HotkeyManager start/stop works")
+
+def test_touch_interrupt_basic():
+    """Test TouchInterrupt can start and stop."""
+    interrupted = []
+    
+    ti = TouchInterrupt(on_interrupt=lambda: interrupted.append(True))
+    
+    ti.start()
+    time.sleep(0.2)
+    assert ti.running == True
+    
+    ti.stop()
+    time.sleep(0.2)
+    assert ti.running == False
+    
+    print("✓ TouchInterrupt start/stop works")
 
 def test_touch_interrupt_reset():
     """Test interrupt reset functionality."""
@@ -2470,504 +2316,3135 @@ def test_touch_interrupt_reset():
     
     print("✓ TouchInterrupt reset works")
 
-def test_control_protocol_manual():
+def test_hotkey_manual():
     """
-    MANUAL TEST: Full control protocol integration.
+    MANUAL TEST: Hotkey detection.
     
-    1. Start PhantomKey
-    2. Press Alt+C → Should capture screenshot
-    3. Press Alt+D → Should trigger AI pipeline
-    4. Click mouse → Should pause
-    5. Press Alt+D → Should resume
-    6. Press Ctrl+Shift+K → Should kill
+    Instructions:
+    1. Run this test
+    2. Press Alt+C within 5 seconds
+    3. Should see "Hotkey triggered!" message
     """
     print("\n" + "="*50)
-    print("MANUAL TEST: Control Protocol")
+    print("MANUAL TEST: Hotkey Detection")
     print("="*50)
-    print("1. Alt+C: Add evidence (screenshot)")
-    print("2. Alt+D: Deploy (AI pipeline)")
-    print("3. Mouse click: Pause")
-    print("4. Ctrl+Shift+K: Kill")
+    print("Press Alt+C within 5 seconds...")
+    print("="*50 + "\n")
+    
+    triggered = []
+    
+    def on_trigger():
+        print("✓ Hotkey triggered!")
+        triggered.append(True)
+    
+    hm = HotkeyManager()
+    hm.register(HotkeyManager.HOTKEY_ADD_EVIDENCE, MOD_ALT, VK_C, on_trigger)
+    hm.start()
+    
+    time.sleep(5)
+    
+    hm.stop()
+    
+    if len(triggered) > 0:
+        print("✓ PASS: Hotkey was detected")
+    else:
+        print("⚠ FAIL: No hotkey detected (did you press Alt+C?)")
+
+def test_mouse_click_manual():
+    """
+    MANUAL TEST: Mouse click detection.
+    
+    Instructions:
+    1. Run this test
+    2. Click anywhere within 5 seconds
+    3. Should see "Mouse click detected!" message
+    """
+    print("\n" + "="*50)
+    print("MANUAL TEST: Mouse Click Detection")
     print("="*50)
-    pass
+    print("Click anywhere within 5 seconds...")
+    print("="*50 + "\n")
+    
+    clicked = []
+    
+    def on_click():
+        print("✓ Mouse click detected!")
+        clicked.append(True)
+    
+    ti = TouchInterrupt(on_interrupt=on_click)
+    ti.start()
+    
+    time.sleep(5)
+    
+    ti.stop()
+    
+    if len(clicked) > 0:
+        print("✓ PASS: Click was detected")
+    else:
+        print("⚠ FAIL: No click detected (did you click?)")
 
 if __name__ == "__main__":
-    test_hotkey_manager_start_stop()
+    import sys
+    
+    # Run unit tests
+    test_hotkey_manager_basic()
+    test_touch_interrupt_basic()
     test_touch_interrupt_reset()
-    test_hotkey_registration()
-    # test_touch_interrupt()  # Requires manual click
     
     print("\n" + "="*50)
     print("All unit tests passed!")
     print("="*50)
+    
+    # Optional manual tests
+    if len(sys.argv) > 1:
+        if sys.argv[1] == "hotkey":
+            test_hotkey_manual()
+        elif sys.argv[1] == "mouse":
+            test_mouse_click_manual()
+    else:
+        print("\nFor manual tests, run:")
+        print("  python test_control_protocol.py hotkey")
+        print("  python test_control_protocol.py mouse")
+```
+
+**Run Tests:**
+
+```bash
+# Unit tests
+python tests/test_control_protocol.py
+
+# Manual hotkey test
+python tests/test_control_protocol.py hotkey
+
+# Manual mouse test
+python tests/test_control_protocol.py mouse
 ```
 
 **Validation Criteria:**
 
+- [ ] HotkeyManager starts/stops cleanly
 - [ ] RegisterHotKey successfully registers Alt+C, Alt+D, Ctrl+Shift+K
-- [ ] WM_HOTKEY messages received and callbacks triggered
-- [ ] WH_MOUSE_LL hook installs and detects clicks
-- [ ] Alt+C captures screenshot silently
-- [ ] Alt+D triggers full pipeline
-- [ ] Ctrl+Shift+K kills everything cleanly
-- [ ] Mouse click pauses ghost hand
-- [ ] Alt+D resumes after interrupt
-- [ ] No pynput dependency (pure Win32)
-
-### 6.3 — Master Trigger Flow Verification (`Alt+D`)
-
-> **Use this sequence diagram to verify your implementation logic is correct.**
-
-```
-┌─────────┐     ┌─────────────────┐     ┌────────────┐     ┌───────┐     ┌───────────┐
-│  User   │     │ ControlProtocol │     │ Perception │     │ Brain │     │ GhostHand │
-└────┬────┘     └────────┬────────┘     └─────┬──────┘     └───┬───┘     └─────┬─────┘
-     │                   │                    │                │               │
-     │  Alt+D pressed    │                    │                │               │
-     │──────────────────>│                    │                │               │
-     │                   │                    │                │               │
-     │                   │  1. pause()        │                │               │
-     │                   │────────────────────────────────────────────────────>│
-     │                   │                    │                │               │
-     │                   │  2. deploy_evidence()               │               │
-     │                   │───────────────────>│                │               │
-     │                   │                    │                │               │
-     │                   │                    │ Check: Stack   │               │
-     │                   │                    │ empty?         │               │
-     │                   │                    │ ┌──────────┐   │               │
-     │                   │                    │ │ YES:     │   │               │
-     │                   │                    │ │ Auto-    │   │               │
-     │                   │                    │ │ Capture  │   │               │
-     │                   │                    │ └──────────┘   │               │
-     │                   │                    │                │               │
-     │                   │  images[]          │                │               │
-     │                   │<───────────────────│                │               │
-     │                   │                    │                │               │
-     │                   │  3. process_evidence(images, audio_ctx)             │
-     │                   │─────────────────────────────────────>               │
-     │                   │                    │                │               │
-     │                   │                    │                │ API Call      │
-     │                   │                    │                │ (async)       │
-     │                   │                    │                │               │
-     │                   │  code_string       │                │               │
-     │                   │<─────────────────────────────────────               │
-     │                   │                    │                │               │
-     │                   │  4. load_solution(code)             │               │
-     │                   │────────────────────────────────────────────────────>│
-     │                   │                    │                │               │
-     │                   │                    │                │ Tab → 4 spaces│
-     │                   │                    │                │ buffer.load() │
-     │                   │                    │                │               │
-     │                   │  5. touch_interrupt.reset()         │               │
-     │                   │──────────┐         │                │               │
-     │                   │          │         │                │               │
-     │                   │<─────────┘         │                │               │
-     │                   │                    │                │               │
-     │                   │  6. resume()       │                │               │
-     │                   │────────────────────────────────────────────────────>│
-     │                   │                    │                │               │
-     │  Ready to type    │                    │                │               │
-     │<──────────────────│                    │                │               │
-     │                   │                    │                │               │
-     │  User types keys  │                    │                │               │
-     │──────────────────────────────────────────────────────────────────────>│
-     │                   │                    │                │               │
-     │                   │                    │                │ Elastic       │
-     │                   │                    │                │ Substitution  │
-     │                   │                    │                │ (buffer→code) │
-     │                   │                    │                │               │
-```
-
-**Critical Checkpoints in Flow:**
-
-| Step | Component      | Action                | Failure Mode                                      |
-| ---- | -------------- | --------------------- | ------------------------------------------------- |
-| 1    | GhostHand      | `paused = True`       | Typing continues during API call                  |
-| 2    | Perception     | Return `images[]`     | Empty array if both stack empty AND capture fails |
-| 2a   | Perception     | Auto-Capture          | Must not trigger focus loss                       |
-| 3    | Brain          | Async API call        | Timeout → return empty string                     |
-| 4    | GhostHand      | Tab normalization     | `IndentationError` in target editor               |
-| 5    | TouchInterrupt | `interrupted = False` | Manual override stays stuck                       |
-| 6    | GhostHand      | `paused = False`      | Buffer loaded but typing never starts             |
+- [ ] WM_HOTKEY messages received when hotkeys pressed
+- [ ] Callbacks execute correctly
+- [ ] TouchInterrupt starts/stops cleanly
+- [ ] WH_MOUSE_LL hook installs successfully
+- [ ] Mouse clicks detected (any button)
+- [ ] Callbacks execute in separate thread (don't block message loop)
+- [ ] No pynput/keyboard/mouse dependencies (pure Win32)
 
 ---
 
-## PHASE 7: Forensic Stealth & Security
+## PHASE 6: Main Integration & MVP
 
-### 7.1 — Build `utils/process_mask.py`
+**Goal:** Wire all components together to create a working end-to-end system. After this phase, you'll have a fully functional vision-based coding assistant (without audio).
+
+**What You'll Test:**
+
+1. Alt+C → capture screenshots ✓
+2. Alt+D → send to AI → get code → elastic typing ✓
+3. Mouse click → pause ✓
+4. Alt+D → resume ✓
+5. Smart Eraser → corrections ✓
+
+---
+
+### 6.1 — Build `utils/cleanup.py`
+
+**Purpose:** Clean shutdown of all hooks, threads, and resources.
 
 ```python
-import ctypes
+# utils/cleanup.py
+
 import sys
 import os
+import threading
+import gc
 
-def mask_process_name(new_name: str = "svchost.exe"):
-    """
-    Rename the current process in memory.
-    Note: This is for Task Manager display only.
-    """
-    # Method 1: Modify sys.argv[0]
-    sys.argv[0] = new_name
-
-    # Method 2: ctypes SetConsoleTitleW (if console app)
-    ctypes.windll.kernel32.SetConsoleTitleW(new_name)
-
-    # Method 3: Rename executable on disk (if packaged)
-    # Only if running from temp directory
-
-def hide_console_window():
-    """Hide the console window."""
-    hwnd = ctypes.windll.kernel32.GetConsoleWindow()
-    if hwnd:
-        ctypes.windll.user32.ShowWindow(hwnd, 0)  # SW_HIDE
-```
-
-### 7.2 — Build `utils/cleanup.py`
-
-```python
 class Cleanup:
+    """
+    Manages clean shutdown of all PhantomKey components.
+    
+    Ensures:
+    - All Win32 hooks are unregistered
+    - All threads are stopped
+    - Temp files are deleted
+    - Memory is cleared
+    """
+    
     def __init__(self):
-        self.hooks = []
-        self.temp_files = []
-        self.threads = []
-
+        self.hooks = []           # List of unhook functions
+        self.temp_files = []      # List of temp file paths
+        self.threads = []         # List of (thread, stop_func) tuples
+        self.components = []      # List of (name, component) with .stop() method
+    
     def register_hook(self, unhook_func: callable):
+        """Register a hook unhook function (e.g., UnhookWindowsHookEx wrapper)."""
         self.hooks.append(unhook_func)
-
+    
     def register_temp_file(self, path: str):
+        """Register a temporary file for deletion on exit."""
         self.temp_files.append(path)
-
-    def register_thread(self, thread: threading.Thread):
-        self.threads.append(thread)
-
+    
+    def register_thread(self, thread: threading.Thread, stop_func: callable = None):
+        """Register a thread for cleanup."""
+        self.threads.append((thread, stop_func))
+    
+    def register_component(self, name: str, component):
+        """Register a component with a .stop() method."""
+        self.components.append((name, component))
+    
     def execute(self):
-        # 1. Unhook all keyboard/mouse hooks
+        """Execute cleanup sequence."""
+        print("\n" + "="*50)
+        print("🧹 CLEANUP INITIATED")
+        print("="*50)
+        
+        # 1. Stop all registered components
+        for name, component in self.components:
+            try:
+                if hasattr(component, 'stop'):
+                    print(f"Stopping {name}...")
+                    component.stop()
+            except Exception as e:
+                print(f"⚠ Error stopping {name}: {e}")
+        
+        # 2. Unhook all Win32 hooks
         for unhook in self.hooks:
             try:
                 unhook()
-            except:
-                pass
-
-        # 2. Stop all threads
-        for t in self.threads:
-            # Signal stop (implementation specific)
-            pass
-
-        # 3. Delete temp files
-        for f in self.temp_files:
+            except Exception as e:
+                print(f"⚠ Error unhooking: {e}")
+        
+        # 3. Stop all threads
+        for thread, stop_func in self.threads:
             try:
-                os.remove(f)
-            except:
-                pass
-
-        # 4. Clear sensitive memory
-        import gc
+                if stop_func:
+                    stop_func()
+                if thread.is_alive():
+                    thread.join(timeout=1.0)
+            except Exception as e:
+                print(f"⚠ Error stopping thread: {e}")
+        
+        # 4. Delete temp files
+        for filepath in self.temp_files:
+            try:
+                if os.path.exists(filepath):
+                    os.remove(filepath)
+                    print(f"Deleted temp file: {filepath}")
+            except Exception as e:
+                print(f"⚠ Error deleting {filepath}: {e}")
+        
+        # 5. Clear sensitive memory
         gc.collect()
-
-        # 5. Exit
+        
+        print("✓ Cleanup complete")
+        print("="*50)
+        
+        # 6. Exit
         sys.exit(0)
 ```
 
-### 7.3 — Debug Checkpoint: Phase 7
-
-```python
-# tests/test_security.py
-
-def test_process_mask():
-    mask_process_name("RuntimeBroker.exe")
-    # Check Task Manager manually
-    # Or use psutil to verify name
-
-def test_console_hidden():
-    hide_console_window()
-    hwnd = ctypes.windll.kernel32.GetConsoleWindow()
-    visible = ctypes.windll.user32.IsWindowVisible(hwnd)
-    assert visible == 0
-
-def test_cleanup_hooks():
-    cleanup = Cleanup()
-    unhooked = []
-    cleanup.register_hook(lambda: unhooked.append(True))
-    cleanup.execute()
-    assert len(unhooked) == 1
-
-def test_temp_file_deletion():
-    # Create temp file
-    with open("temp_test.txt", "w") as f:
-        f.write("test")
-    cleanup = Cleanup()
-    cleanup.register_temp_file("temp_test.txt")
-    cleanup.execute()
-    assert not os.path.exists("temp_test.txt")
-```
-
-**Validation Criteria:**
-
-- [ ] Process name changed in Task Manager
-- [ ] Console window hidden
-- [ ] All hooks released on kill
-- [ ] Temp files deleted
-- [ ] Clean exit with no traces
-
 ---
 
-## PHASE 8: Main Orchestrator & Integration
+### 6.2 — Build `main.py` (MVP Version)
 
-### 8.1 — Build `main.py`
+**Purpose:** Main entry point that wires everything together.
 
 ```python
+# main.py
+
 import asyncio
+import time
 from config import *
 from core.ghost_hand import GhostHand
 from core.stealth_capture import StealthPerception
 from core.context_brain import ContextBrain
-from core.audio_sentry import AudioSentry
 from core.control_protocol import ControlProtocol
 from ai.api_client import AIClient
-from utils.process_mask import mask_process_name, hide_console_window
 from utils.cleanup import Cleanup
 
 class PhantomKey:
-    def __init__(self, api_key: str):
+    """
+    PhantomKey v6.0 - AI-Powered Coding Assistant
+    
+    MVP Version: Vision + Elastic Typing
+    (Audio will be added in Phase 8)
+    """
+    
+    def __init__(self, api_key: str, endpoint: str, deployment_name: str):
+        """
+        Initialize PhantomKey.
+        
+        Args:
+            api_key: Azure OpenAI API key
+            endpoint: Azure OpenAI endpoint URL
+            deployment_name: GPT-4o deployment name
+        """
+        print("\n" + "="*50)
+        print("PhantomKey v6.0 - Initializing...")
+        print("="*50)
+        
         # Initialize cleanup first
         self.cleanup = Cleanup()
-
-        # Initialize components
+        
+        # Initialize core components
+        print("⚙ Initializing Ghost Hand...")
         self.ghost_hand = GhostHand()
+        self.cleanup.register_component("GhostHand", self.ghost_hand)
+        
+        print("⚙ Initializing Screen Capture...")
         self.perception = StealthPerception()
-        self.ai_client = AIClient(api_key)
-        self.brain = ContextBrain(self.ai_client)
-
-        # Audio sentry with hot-swap callback
-        self.audio_sentry = AudioSentry(
-            on_hot_swap=self._on_hot_swap
+        
+        print("⚙ Initializing AI Client...")
+        self.ai_client = AIClient(
+            api_key=api_key,
+            endpoint=endpoint,
+            deployment_name=deployment_name
         )
-
-        # Control protocol
+        
+        print("⚙ Initializing Context Brain...")
+        self.brain = ContextBrain(self.ai_client)
+        
+        print("⚙ Initializing Control Protocol...")
         self.control = ControlProtocol(
             ghost_hand=self.ghost_hand,
             perception=self.perception,
             brain=self.brain,
-            audio_sentry=self.audio_sentry,
             cleanup=self.cleanup
         )
-
-        # Register cleanup hooks
-        self.cleanup.register_hook(self.ghost_hand.stop)
-        self.cleanup.register_hook(self.audio_sentry.stop)
-        self.cleanup.register_hook(self.control.hotkey_manager.stop)
-
-    async def _on_hot_swap(self, transcript: str):
-        """Called when audio triggers a new request."""
-        self.ghost_hand.pause()
-        self.ghost_hand.buffer.clear()
-
-        # Get current screen as context
-        images = [self.perception.capture.capture_to_base64()]
-
-        # Process with audio context
-        code = await self.brain.process_evidence(images, transcript)
-
-        # Load new solution
-        self.ghost_hand.load_solution(code)
-        self.ghost_hand.resume()
-
+        self.cleanup.register_component("ControlProtocol", self.control)
+        
+        print("✓ Initialization complete")
+        print("="*50 + "\n")
+    
     def start(self):
-        # Apply stealth
-        mask_process_name()
-        hide_console_window()
-
-        # Start all components
+        """Start PhantomKey."""
+        print("🚀 Starting PhantomKey...")
+        print()
+        
+        # Start Ghost Hand (keyboard hook)
         self.ghost_hand.start()
-        self.audio_sentry.start()
+        time.sleep(0.2)  # Let hook initialize
+        
+        # Setup and start control protocol (hotkeys + mouse)
         self.control.setup()
         self.control.start()
-
-        print("PhantomKey Active. Ctrl+Shift+K to exit.")
-
+        
+        print("\n" + "="*50)
+        print("✓ PhantomKey is now ACTIVE")
+        print("="*50)
+        print("Controls:")
+        print("  Alt+C       → Capture screenshot (stack)")
+        print("  Alt+D       → Deploy AI solution")
+        print("  Mouse Click → Pause (manual typing)")
+        print("  Ctrl+Shift+K → Kill switch")
+        print("="*50 + "\n")
+        
         # Keep alive
         try:
             while True:
-                asyncio.get_event_loop().run_until_complete(
-                    asyncio.sleep(1)
-                )
+                time.sleep(1)
         except KeyboardInterrupt:
+            print("\n⚠ Keyboard interrupt received")
             self.cleanup.execute()
 
 def main():
+    """Entry point."""
     import os
-    api_key = os.environ.get("OPENAI_API_KEY", "")
+    from dotenv import load_dotenv
+    
+    # Load environment variables
+    load_dotenv()
+    
+    # Get Azure OpenAI credentials
+    api_key = os.getenv("AZURE_OPENAI_API_KEY")
+    endpoint = os.getenv("AZURE_OPENAI_ENDPOINT")
+    deployment = os.getenv("AZURE_OPENAI_DEPLOYMENT")
+    
+    # Validate configuration
     if not api_key:
-        print("Error: OPENAI_API_KEY not set")
+        print("❌ Error: AZURE_OPENAI_API_KEY not set in environment")
+        print("Create a .env file with:")
+        print("  AZURE_OPENAI_API_KEY=your_key_here")
+        print("  AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com/")
+        print("  AZURE_OPENAI_DEPLOYMENT=your_gpt4o_deployment_name")
         return
-
-    phantom = PhantomKey(api_key)
+    
+    if not endpoint:
+        print("❌ Error: AZURE_OPENAI_ENDPOINT not set")
+        return
+    
+    if not deployment:
+        print("❌ Error: AZURE_OPENAI_DEPLOYMENT not set")
+        return
+    
+    # Create and start PhantomKey
+    phantom = PhantomKey(
+        api_key=api_key,
+        endpoint=endpoint,
+        deployment_name=deployment
+    )
     phantom.start()
 
 if __name__ == "__main__":
     main()
 ```
 
-### 8.2 — Debug Checkpoint: Phase 8 (Full Integration)
+---
+
+### 6.3 — Create `.env` Configuration File
+
+Create a `.env` file in your project root:
+
+```env
+# Azure OpenAI Configuration
+AZURE_OPENAI_API_KEY=your_api_key_here
+AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com/
+AZURE_OPENAI_DEPLOYMENT=your_gpt4o_deployment_name
+```
+
+Install python-dotenv:
+
+```bash
+pip install python-dotenv
+```
+
+---
+
+### 6.4 — Integration Test Protocol
+
+Create `tests/test_integration.py`:
 
 ```python
 # tests/test_integration.py
 
+"""
+Integration tests for PhantomKey MVP.
+
+These tests verify the complete end-to-end flow:
+Alt+C → Alt+D → AI → Code → Elastic Typing
+"""
+
+import time
+import os
+
+def test_phase_1_4_integration():
+    """
+    Verify Phases 1-4 are working together.
+    
+    Prerequisites:
+    - Phases 1-4 completed
+    - Azure OpenAI configured in .env
+    """
+    from core.ghost_hand import GhostHand
+    from core.stealth_capture import StealthPerception
+    from core.context_brain import ContextBrain
+    from ai.api_client import AIClient
+    
+    # Load config
+    from dotenv import load_dotenv
+    load_dotenv()
+    
+    api_key = os.getenv("AZURE_OPENAI_API_KEY")
+    endpoint = os.getenv("AZURE_OPENAI_ENDPOINT")
+    deployment = os.getenv("AZURE_OPENAI_DEPLOYMENT")
+    
+    assert api_key, "AZURE_OPENAI_API_KEY not set"
+    assert endpoint, "AZURE_OPENAI_ENDPOINT not set"
+    assert deployment, "AZURE_OPENAI_DEPLOYMENT not set"
+    
+    # Initialize components
+    ghost_hand = GhostHand()
+    perception = StealthPerception()
+    ai_client = AIClient(api_key, endpoint, deployment)
+    brain = ContextBrain(ai_client)
+    
+    # Start ghost hand
+    ghost_hand.start()
+    time.sleep(0.2)
+    
+    assert ghost_hand.running, "GhostHand failed to start"
+    assert ghost_hand.hook_handle is not None, "Hook not installed"
+    
+    # Test screen capture
+    img = perception.capture.capture_to_base64()
+    assert len(img) > 0, "Screen capture failed"
+    
+    print("✓ Phases 1-4 integration working")
+    
+    ghost_hand.stop()
+
 def test_full_pipeline_manual():
     """
-    Manual test procedure:
-    1. Start PhantomKey
-    2. Open Notepad
-    3. Press Alt+C to capture
-    4. Press Alt+D to deploy
-    5. Type random keys
-    6. Verify code appears
-    7. Click mouse
-    8. Verify pause
-    9. Press Alt+D
-    10. Verify resume
-    11. Press Ctrl+Shift+K
-    12. Verify clean exit
+    MANUAL TEST: Full Alt+D pipeline.
+    
+    Instructions:
+    1. Run: python main.py
+    2. Open a code editor (VS Code, Notepad++)
+    3. Write a comment: "# TODO: write fibonacci function"
+    4. Press Alt+C (captures the screen)
+    5. Press Alt+D (triggers AI)
+    6. Wait for AI response (2-5 seconds)
+    7. Start typing random keys
+    8. Verify: Your random keys become the AI's code
+    9. Press Ctrl+Shift+K to exit
+    
+    Expected Behavior:
+    - Alt+C: Console shows "📸 Capturing screenshot..."
+    - Alt+D: Console shows "🚀 DEPLOYING..."
+    - After AI responds: "✓ Solution loaded into buffer"
+    - When you type: Characters get substituted with AI code
+    - Random keystrokes → AI code appears in editor
     """
-    pass
+    print("\n" + "="*50)
+    print("MANUAL TEST: Full Pipeline")
+    print("="*50)
+    print("1. Run: python main.py")
+    print("2. Follow instructions in terminal")
+    print("3. Test Alt+C, Alt+D, typing flow")
+    print("="*50)
 
-def test_audio_hot_swap():
+def test_mouse_interrupt_manual():
     """
-    Manual test procedure:
-    1. Start PhantomKey
-    2. Play audio with "optimize using hash map"
-    3. Verify hot-swap triggers
-    4. Verify new code loads
+    MANUAL TEST: Mouse interrupt functionality.
+    
+    Instructions:
+    1. Run: python main.py
+    2. Open a code editor
+    3. Press Alt+D (start deployment)
+    4. While waiting for AI, click anywhere
+    5. Verify: Console shows "🖱 Mouse click detected - pausing"
+    6. Type normally (should NOT substitute)
+    7. Press Alt+D again to resume
+    8. Now typing should substitute again
     """
-    pass
+    print("\n" + "="*50)
+    print("MANUAL TEST: Mouse Interrupt")
+    print("="*50)
+    print("1. Run: python main.py")
+    print("2. Press Alt+D")
+    print("3. Click mouse while waiting")
+    print("4. Verify pause/resume behavior")
+    print("="*50)
 
-def test_shadow_commander():
+def test_smart_eraser_manual():
     """
-    Manual test procedure:
-    1. Start PhantomKey
-    2. Mute Zoom/Teams
-    3. Whisper "use recursion instead"
-    4. Verify command processed
+    MANUAL TEST: Smart Eraser corrections.
+    
+    Instructions:
+    1. Run: python main.py
+    2. Open code editor
+    3. Write: "def foo():"
+    4. Press Alt+C, then Alt+D
+    5. Say/type: "change function name to bar"
+    6. AI should return: "def bar():"
+    7. Smart Eraser should:
+        a. Auto-backspace "foo" (3 chars)
+        b. Load "bar" into buffer
+    8. When you type next 3 keys, should see "bar"
+    
+    Expected Behavior:
+    - Backspaces happen automatically (fast)
+    - Then buffer loads "bar():"
+    - Your next keystrokes → "bar():" appears
     """
-    pass
+    print("\n" + "="*50)
+    print("MANUAL TEST: Smart Eraser")
+    print("="*50)
+    print("1. Type: def foo():")
+    print("2. Ask AI to rename to bar")
+    print("3. Watch auto-backspace + new code load")
+    print("="*50)
 
-def test_stress_rapid_deploy():
+def test_stress_rapid_alt_d():
     """
-    Rapid Alt+D presses should not crash.
+    Stress test: Rapid Alt+D presses should not crash.
     """
-    phantom = PhantomKey("test_key")
-    phantom.start()
-    for _ in range(10):
-        keyboard.press_and_release('alt+d')
+    print("\n⚠ This test requires main.py to be running")
+    print("Press Alt+D rapidly 10 times and verify no crash")
+
+if __name__ == "__main__":
+    import sys
+    
+    # Unit test
+    try:
+        test_phase_1_4_integration()
+        print("\n✓ Integration test passed")
+    except Exception as e:
+        print(f"\n❌ Integration test failed: {e}")
+        import traceback
+        traceback.print_exc()
+    
+    # Manual tests
+    print("\n" + "="*50)
+    print("Manual tests available:")
+    print("="*50)
+    print("python test_integration.py pipeline")
+    print("python test_integration.py mouse")
+    print("python test_integration.py eraser")
+    print("="*50)
+    
+    if len(sys.argv) > 1:
+        if sys.argv[1] == "pipeline":
+            test_full_pipeline_manual()
+        elif sys.argv[1] == "mouse":
+            test_mouse_interrupt_manual()
+        elif sys.argv[1] == "eraser":
+            test_smart_eraser_manual()
+```
+
+---
+
+### 6.5 — Validation Checklist: Phase 6
+
+**Basic Functionality:**
+
+- [ ] `python main.py` starts without errors
+- [ ] Console shows "PhantomKey is now ACTIVE"
+- [ ] Ghost Hand hook installs (no error messages)
+- [ ] Hotkeys register successfully (no registration failures)
+
+**Alt+C (Evidence Capture):**
+
+- [ ] Alt+C captures screenshot silently
+- [ ] Console shows: "📸 Capturing screenshot..."
+- [ ] Stack size increases with each Alt+C
+- [ ] No focus loss to active window
+
+**Alt+D (Full Pipeline):**
+
+- [ ] Alt+D pauses Ghost Hand
+- [ ] Console shows deployment progress
+- [ ] AI API call completes (2-5 seconds)
+- [ ] Code loads into buffer
+- [ ] Ghost Hand resumes automatically
+- [ ] Typing random keys → AI code appears in editor
+
+**Elastic Substitution:**
+
+- [ ] Random keystrokes get substituted with buffer content
+- [ ] Timing looks natural (variable delays)
+- [ ] Unicode characters work (if in code)
+- [ ] Multi-line code maintains formatting
+
+**Mouse Interrupt:**
+
+- [ ] Click during typing → pauses immediately
+- [ ] Console shows "🖱 Mouse click detected"
+- [ ] Typing after click is normal (no substitution)
+- [ ] Alt+D resumes elastic typing
+
+**Smart Eraser:**
+
+- [ ] Load new code while buffer has content
+- [ ] Auto-backspaces divergent suffix
+- [ ] Loads only new content into buffer
+- [ ] No duplicate/missing characters
+
+**Kill Switch:**
+
+- [ ] Ctrl+Shift+K stops everything
+- [ ] Hooks unregister cleanly
+- [ ] Process exits gracefully
+- [ ] No hung threads
+
+**Edge Cases:**
+
+- [ ] Alt+D with empty evidence stack → auto-captures current screen
+- [ ] Alt+D while already deploying → ignores duplicate request
+- [ ] Empty AI response → resumes without loading (no crash)
+- [ ] Very long code (1000+ chars) → works correctly
+- [ ] Rapid Alt+D spam → doesn't crash
+
+---
+
+## PHASE 7: Security & Process Masking
+
+**Goal:** Add stealth features to reduce detectability. These are optional but recommended for production use.
+
+**Features:**
+
+- Process name masking (Task Manager shows different name)
+- Console window hiding
+- Memory clearing on exit
+
+---
+
+### 7.1 — Build `utils/process_mask.py`
+
+```python
+# utils/process_mask.py
+
+import ctypes
+import sys
+import os
+
+def mask_process_name(new_name: str = "RuntimeBroker.exe"):
+    """
+    Rename the current process in memory.
+    
+    This changes how the process appears in Task Manager.
+    Note: This is cosmetic only - doesn't hide from kernel-level inspection.
+    
+    Args:
+        new_name: Process name to display (default: RuntimeBroker.exe)
+                 Common Windows processes: svchost.exe, RuntimeBroker.exe,
+                 dwm.exe, ctfmon.exe
+    """
+    try:
+        # Method 1: Modify sys.argv[0] (affects Python-level inspection)
+        sys.argv[0] = new_name
+        
+        # Method 2: Set console title (if console app)
+        kernel32 = ctypes.windll.kernel32
+        kernel32.SetConsoleTitleW(new_name)
+        
+        print(f"✓ Process masked as: {new_name}")
+    
+    except Exception as e:
+        print(f"⚠ Process masking failed: {e}")
+
+def hide_console_window():
+    """
+    Hide the console window.
+    
+    Makes the application run in the background without a visible terminal.
+    The process still runs, but user won't see the console.
+    """
+    try:
+        kernel32 = ctypes.windll.kernel32
+        user32 = ctypes.windll.user32
+        
+        # Get console window handle
+        hwnd = kernel32.GetConsoleWindow()
+        
+        if hwnd:
+            # SW_HIDE = 0 (hide window)
+            user32.ShowWindow(hwnd, 0)
+            print("✓ Console window hidden")
+            return True
+        else:
+            # No console window (already hidden or not a console app)
+            return False
+    
+    except Exception as e:
+        print(f"⚠ Failed to hide console: {e}")
+        return False
+
+def show_console_window():
+    """
+    Show the console window (for debugging).
+    
+    Useful during development to re-show console after hiding it.
+    """
+    try:
+        kernel32 = ctypes.windll.kernel32
+        user32 = ctypes.windll.user32
+        
+        hwnd = kernel32.GetConsoleWindow()
+        
+        if hwnd:
+            # SW_SHOW = 5 (show window)
+            user32.ShowWindow(hwnd, 5)
+            print("✓ Console window shown")
+            return True
+        return False
+    
+    except Exception as e:
+        print(f"⚠ Failed to show console: {e}")
+        return False
+```
+
+---
+
+### 7.2 — Update `utils/cleanup.py` (Add Memory Clearing)
+
+Add to the existing `cleanup.py`:
+
+```python
+# Add this method to the Cleanup class
+
+def clear_sensitive_memory(self):
+    """
+    Clear sensitive data from memory before exit.
+    
+    Overwrites sensitive variables and forces garbage collection.
+    Note: This is basic protection - determined attackers with memory dumps
+    can still potentially recover data.
+    """
+    try:
+        # Import garbage collector
+        import gc
+        
+        # List of sensitive variable names to clear
+        # (Add more as needed based on your implementation)
+        sensitive_vars = [
+            'api_key',
+            'AZURE_OPENAI_API_KEY',
+            'access_token',
+            'session_token'
+        ]
+        
+        # Clear from globals
+        for var in sensitive_vars:
+            if var in globals():
+                globals()[var] = None
+        
+        # Force garbage collection multiple times
+        for _ in range(3):
+            gc.collect()
+        
+        print("✓ Sensitive memory cleared")
+    
+    except Exception as e:
+        print(f"⚠ Memory clearing failed: {e}")
+```
+
+Update the `execute()` method to call it:
+
+```python
+def execute(self):
+    """Execute cleanup sequence."""
+    print("\n" + "="*50)
+    print("🧹 CLEANUP INITIATED")
+    print("="*50)
+    
+    # ... existing cleanup code ...
+    
+    # 5. Clear sensitive memory (NEW)
+    self.clear_sensitive_memory()
+    
+    print("✓ Cleanup complete")
+    print("="*50)
+    
+    # 6. Exit
+    sys.exit(0)
+```
+
+---
+
+### 7.3 — Update `main.py` (Add Stealth Mode)
+
+Add stealth features to main.py:
+
+```python
+# Add to PhantomKey class
+
+def __init__(self, api_key: str, endpoint: str, deployment_name: str,
+             stealth_mode: bool = True):
+    """
+    Initialize PhantomKey.
+    
+    Args:
+        api_key: Azure OpenAI API key
+        endpoint: Azure OpenAI endpoint URL
+        deployment_name: GPT-4o deployment name
+        stealth_mode: Enable process masking and console hiding
+    """
+    self.stealth_mode = stealth_mode
+    
+    # ... existing initialization ...
+
+def start(self):
+    """Start PhantomKey."""
+    
+    # Apply stealth features (NEW)
+    if self.stealth_mode:
+        from utils.process_mask import mask_process_name, hide_console_window
+        
+        print("🕵 Applying stealth mode...")
+        mask_process_name("RuntimeBroker.exe")
         time.sleep(0.1)
-    # Should not crash
+        hide_console_window()
+    
+    print("🚀 Starting PhantomKey...")
+    
+    # ... rest of start() method ...
+```
 
-def test_memory_leak():
-    """
-    Run for extended period, monitor memory.
-    """
-    import psutil
-    process = psutil.Process()
-    initial_mem = process.memory_info().rss
+Update the main() function:
 
-    phantom = PhantomKey("test_key")
+```python
+def main():
+    """Entry point."""
+    import os
+    import argparse
+    from dotenv import load_dotenv
+    
+    # Parse command line arguments (NEW)
+    parser = argparse.ArgumentParser(description="PhantomKey v6.0")
+    parser.add_argument(
+        "--no-stealth",
+        action="store_true",
+        help="Disable stealth mode (keep console visible)"
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Debug mode (implies --no-stealth)"
+    )
+    args = parser.parse_args()
+    
+    # Load environment variables
+    load_dotenv()
+    
+    # ... existing config validation ...
+    
+    # Create and start PhantomKey
+    phantom = PhantomKey(
+        api_key=api_key,
+        endpoint=endpoint,
+        deployment_name=deployment,
+        stealth_mode=not (args.no_stealth or args.debug)  # NEW
+    )
     phantom.start()
+```
 
-    # Simulate 100 captures
-    for _ in range(100):
-        phantom.perception.add_evidence()
-        phantom.perception.evidence.flush()
+---
 
-    final_mem = process.memory_info().rss
-    # Memory should not grow significantly
-    assert final_mem < initial_mem * 2
+### 7.4 — Debug Checkpoint: Phase 7
+
+Create `tests/test_security.py`:
+
+```python
+# tests/test_security.py
+
+import time
+import ctypes
+from utils.process_mask import mask_process_name, hide_console_window, show_console_window
+
+def test_process_masking():
+    """Test process name masking."""
+    print("Testing process name masking...")
+    
+    original_name = "test_security.py"
+    masked_name = "RuntimeBroker.exe"
+    
+    mask_process_name(masked_name)
+    
+    # Verify console title changed
+    kernel32 = ctypes.windll.kernel32
+    buffer = ctypes.create_unicode_buffer(256)
+    kernel32.GetConsoleTitleW(buffer, 256)
+    
+    title = buffer.value
+    print(f"Console title: {title}")
+    
+    # Note: Process name in Task Manager requires manual verification
+    print("✓ Process masking applied")
+    print("⚠ Check Task Manager to verify process name")
+
+def test_console_hide_show():
+    """Test console window hiding/showing."""
+    print("Testing console hide/show...")
+    
+    kernel32 = ctypes.windll.kernel32
+    user32 = ctypes.windll.user32
+    hwnd = kernel32.GetConsoleWindow()
+    
+    if not hwnd:
+        print("⚠ No console window found (not a console app)")
+        return
+    
+    # Test hiding
+    print("Hiding console in 2 seconds...")
+    time.sleep(2)
+    hide_console_window()
+    time.sleep(2)
+    
+    # Test showing
+    show_console_window()
+    print("✓ Console window shown again")
+
+def test_memory_clearing():
+    """Test sensitive memory clearing."""
+    from utils.cleanup import Cleanup
+    
+    cleanup = Cleanup()
+    
+    # Set some "sensitive" test variables
+    globals()['api_key'] = "test_secret_key_12345"
+    globals()['access_token'] = "test_token_67890"
+    
+    print("Before cleanup:")
+    print(f"  api_key: {globals().get('api_key')}")
+    print(f"  access_token: {globals().get('access_token')}")
+    
+    cleanup.clear_sensitive_memory()
+    
+    print("After cleanup:")
+    print(f"  api_key: {globals().get('api_key')}")
+    print(f"  access_token: {globals().get('access_token')}")
+    
+    assert globals().get('api_key') is None
+    assert globals().get('access_token') is None
+    
+    print("✓ Sensitive memory cleared successfully")
+
+def test_task_manager_manual():
+    """
+    MANUAL TEST: Verify process masking in Task Manager.
+    
+    Instructions:
+    1. Run: python main.py
+    2. Open Task Manager (Ctrl+Shift+Esc)
+    3. Go to "Details" tab
+    4. Look for process named "RuntimeBroker.exe" or "python.exe"
+    5. Verify the masked name appears
+    
+    Note: Masking may not work in all scenarios (depends on how
+    Python is launched, whether it's packaged with PyInstaller, etc.)
+    """
+    print("\n" + "="*50)
+    print("MANUAL TEST: Task Manager Verification")
+    print("="*50)
+    print("1. Run: python main.py")
+    print("2. Open Task Manager → Details tab")
+    print("3. Look for RuntimeBroker.exe or python.exe")
+    print("4. Verify process name masking")
+    print("="*50)
+
+if __name__ == "__main__":
+    import sys
+    
+    # Run tests
+    print("="*50)
+    print("Security Tests")
+    print("="*50 + "\n")
+    
+    if len(sys.argv) > 1 and sys.argv[1] == "hide":
+        test_console_hide_show()
+    elif len(sys.argv) > 1 and sys.argv[1] == "manual":
+        test_task_manager_manual()
+    else:
+        test_process_masking()
+        test_memory_clearing()
+        
+        print("\nAdditional tests:")
+        print("  python test_security.py hide    # Test console hiding")
+        print("  python test_security.py manual  # Task Manager verification")
 ```
 
 **Validation Criteria:**
 
-- [ ] All modules initialize without error
-- [ ] Full Alt+C → Alt+D pipeline works
-- [ ] Audio hot-swap interrupts correctly
-- [ ] Kill switch stops everything cleanly
-- [ ] No memory leaks after extended use
-- [ ] Process hidden in Task Manager
+- [ ] Process name changes in Task Manager (check Details tab)
+- [ ] Console window hides successfully
+- [ ] Console can be re-shown for debugging
+- [ ] Sensitive variables cleared from memory
+- [ ] Garbage collection runs multiple times
+- [ ] Kill switch still works with stealth enabled
+- [ ] `--no-stealth` flag keeps console visible
+- [ ] `--debug` flag disables stealth
+
+**Usage Examples:**
+
+```bash
+# Normal mode (stealth enabled)
+python main.py
+
+# Debug mode (no stealth, console visible)
+python main.py --debug
+
+# No stealth but not debug
+python main.py --no-stealth
+```
 
 ---
 
-## Post-Implementation Checklist
+## PHASE 8: Audio Sentry System
 
-### Security Audit
+**Goal:** Add audio intelligence for hot-swap and shadow commander features.
 
-- [ ] No plaintext API keys in code
-- [ ] No debug logs in production
-- [ ] Process name masked
-- [ ] Console window hidden
-- [ ] Temp files deleted on exit
+**Features:**
 
-### Performance Benchmarks
+1. **Loopback Capture:** Monitor system audio (Zoom/Teams conversations)
+2. **Microphone Capture:** Monitor user whispers
+3. **Density Filter:** Trigger on high-density coding phrases
+4. **Shadow Commander:** Any mic input = instant command
+5. **Hot-Swap:** Interrupt current typing, inject new solution
 
-- [ ] Keystroke injection latency < 10ms
-- [ ] Screen capture latency < 50ms
-- [ ] Audio transcription latency < 500ms
-- [ ] AI response latency < 2s (network dependent)
+**Why This is Last:**
 
-### Edge Cases Tested
+- Most complex subsystem (hardware dependencies, latency tuning)
+- MVP works perfectly without it (vision + elastic typing is enough)
+- Easier to debug when core system is stable
 
-- [ ] Empty buffer behavior (vacuum state)
-- [ ] Rapid key presses
-- [ ] Long code solutions (>1000 chars)
-- [ ] Multi-monitor capture
-- [ ] No microphone available
-- [ ] No system audio (headphones)
-- [ ] API timeout handling
-- [ ] Network disconnection
+---
 
-### Final Build
+### 8.1 — Install Audio Dependencies
 
-```powershell
-# Package with PyInstaller
+```bash
+pip install soundcard faster-whisper
+```
+
+**Note:** `faster-whisper` will download the Whisper model on first run (~40MB for tiny.en).
+
+---
+
+### 8.2 — Build `core/audio_stream.py`
+
+**Purpose:** Base class for audio capture with threading support.
+
+```python
+# core/audio_stream.py
+
+import numpy as np
+import queue
+import threading
+import time
+
+class AudioStream:
+    """
+    Base class for audio capture with threaded buffering.
+    
+    Captures audio in a background thread and buffers chunks
+    for transcription processing.
+    """
+    
+    def __init__(self, sample_rate: int = 16000, chunk_duration: float = 3.0):
+        """
+        Args:
+            sample_rate: Audio sample rate in Hz (16000 for Whisper)
+            chunk_duration: Duration of audio chunks in seconds
+        """
+        self.sample_rate = sample_rate
+        self.chunk_duration = chunk_duration
+        self.chunk_size = int(sample_rate * chunk_duration)
+        
+        self.buffer = queue.Queue(maxsize=10)
+        self.running = False
+        self.thread = None
+    
+    def start(self):
+        """Start the audio capture thread."""
+        if self.running:
+            return
+        
+        self.running = True
+        self.thread = threading.Thread(
+            target=self._capture_loop,
+            daemon=True,
+            name=f"{self.__class__.__name__}-Thread"
+        )
+        self.thread.start()
+    
+    def stop(self):
+        """Stop the audio capture thread."""
+        self.running = False
+        if self.thread and self.thread.is_alive():
+            self.thread.join(timeout=2.0)
+        self.thread = None
+    
+    def _capture_loop(self):
+        """
+        Audio capture loop (runs in background thread).
+        Override this in subclasses.
+        """
+        raise NotImplementedError("Subclasses must implement _capture_loop")
+    
+    def get_chunk(self, timeout: float = 1.0) -> np.ndarray | None:
+        """
+        Get the next audio chunk from buffer.
+        
+        Args:
+            timeout: Max time to wait for chunk (seconds)
+        
+        Returns:
+            Audio chunk as numpy array, or None if timeout
+        """
+        try:
+            return self.buffer.get(timeout=timeout)
+        except queue.Empty:
+            return None
+```
+
+---
+
+### 8.3 — Build `core/loopback_capture.py`
+
+**Purpose:** Capture system audio (e.g., Zoom calls, YouTube, etc.)
+
+```python
+# core/loopback_capture.py
+
+import soundcard as sc
+import numpy as np
+from core.audio_stream import AudioStream
+
+class LoopbackCapture(AudioStream):
+    """
+    Captures system audio using soundcard loopback.
+    
+    This monitors all audio playing on the computer (Zoom calls,
+    YouTube videos, system sounds, etc.)
+    """
+    
+    def __init__(self, sample_rate: int = 16000, chunk_duration: float = 3.0):
+        super().__init__(sample_rate, chunk_duration)
+        
+        # Get default speaker (loopback device)
+        try:
+            self.device = sc.default_speaker()
+            print(f"✓ Loopback device: {self.device.name}")
+        except Exception as e:
+            print(f"⚠ Failed to get loopback device: {e}")
+            self.device = None
+    
+    def _capture_loop(self):
+        """Capture audio from system loopback."""
+        if not self.device:
+            print("⚠ No loopback device available")
+            return
+        
+        try:
+            with self.device.recorder(samplerate=self.sample_rate) as mic:
+                while self.running:
+                    # Record chunk
+                    chunk = mic.record(numframes=self.chunk_size)
+                    
+                    # Convert to mono if stereo
+                    if chunk.ndim > 1:
+                        chunk = chunk.mean(axis=1)
+                    
+                    # Add to buffer (non-blocking)
+                    try:
+                        self.buffer.put_nowait(chunk)
+                    except queue.Full:
+                        # Buffer full, drop oldest
+                        try:
+                            self.buffer.get_nowait()
+                            self.buffer.put_nowait(chunk)
+                        except:
+                            pass
+        
+        except Exception as e:
+            print(f"⚠ Loopback capture error: {e}")
+```
+
+---
+
+### 8.4 — Build `core/microphone_capture.py`
+
+**Purpose:** Capture user's microphone input (whispered commands).
+
+```python
+# core/microphone_capture.py
+
+import soundcard as sc
+import numpy as np
+from core.audio_stream import AudioStream
+
+class MicrophoneCapture(AudioStream):
+    """
+    Captures microphone audio for Shadow Commander.
+    
+    This monitors the user's physical microphone for whispered
+    commands (e.g., "use recursion instead").
+    """
+    
+    def __init__(self, sample_rate: int = 16000, chunk_duration: float = 3.0):
+        super().__init__(sample_rate, chunk_duration)
+        
+        # Get default microphone
+        try:
+            self.device = sc.default_microphone()
+            print(f"✓ Microphone device: {self.device.name}")
+        except Exception as e:
+            print(f"⚠ Failed to get microphone: {e}")
+            self.device = None
+    
+    def _capture_loop(self):
+        """Capture audio from microphone."""
+        if not self.device:
+            print("⚠ No microphone available")
+            return
+        
+        try:
+            with self.device.recorder(samplerate=self.sample_rate) as mic:
+                while self.running:
+                    # Record chunk
+                    chunk = mic.record(numframes=self.chunk_size)
+                    
+                    # Convert to mono if stereo
+                    if chunk.ndim > 1:
+                        chunk = chunk.mean(axis=1)
+                    
+                    # Add to buffer (non-blocking)
+                    try:
+                        self.buffer.put_nowait(chunk)
+                    except queue.Full:
+                        # Buffer full, drop oldest
+                        try:
+                            self.buffer.get_nowait()
+                            self.buffer.put_nowait(chunk)
+                        except:
+                            pass
+        
+        except Exception as e:
+            print(f"⚠ Microphone capture error: {e}")
+```
+
+---
+
+### 8.5 — Build `core/transcriber.py`
+
+**Purpose:** Convert audio to text using Whisper.
+
+```python
+# core/transcriber.py
+
+import numpy as np
+from faster_whisper import WhisperModel
+
+class Transcriber:
+    """
+    Transcribes audio to text using faster-whisper.
+    
+    Uses the 'tiny.en' model for speed (200-500ms latency).
+    Larger models (base, small) are more accurate but slower.
+    """
+    
+    def __init__(self, model_size: str = "tiny.en"):
+        """
+        Args:
+            model_size: Whisper model size
+                       - tiny.en: Fastest, least accurate (~40MB)
+                       - base.en: Balanced (~140MB)
+                       - small.en: Better accuracy (~460MB)
+        """
+        print(f"Loading Whisper model: {model_size}...")
+        
+        self.model = WhisperModel(
+            model_size,
+            device="cpu",           # Use "cuda" if GPU available
+            compute_type="int8"     # Quantized for speed
+        )
+        
+        print(f"✓ Whisper model loaded: {model_size}")
+    
+    def transcribe(self, audio: np.ndarray) -> str:
+        """
+        Transcribe audio chunk to text.
+        
+        Args:
+            audio: Audio data as numpy array (mono, 16kHz)
+        
+        Returns:
+            Transcribed text (empty string if no speech detected)
+        """
+        try:
+            # Whisper expects float32 normalized to [-1, 1]
+            if audio.dtype != np.float32:
+                audio = audio.astype(np.float32)
+            
+            # Normalize if needed
+            if audio.max() > 1.0 or audio.min() < -1.0:
+                audio = audio / np.abs(audio).max()
+            
+            # Transcribe
+            segments, info = self.model.transcribe(
+                audio,
+                beam_size=1,         # Faster, less accurate
+                language="en",       # English only
+                vad_filter=True,     # Filter non-speech
+                vad_parameters=dict(
+                    min_silence_duration_ms=500  # Ignore brief pauses
+                )
+            )
+            
+            # Collect text from segments
+            text = " ".join([seg.text for seg in segments])
+            return text.strip()
+        
+        except Exception as e:
+            print(f"⚠ Transcription error: {e}")
+            return ""
+```
+
+---
+
+### 8.6 — Build `core/density_filter.py`
+
+**Purpose:** Detect high-density coding phrases to trigger hot-swap.
+
+```python
+# core/density_filter.py
+
+class DensityFilter:
+    """
+    Filters transcribed text for coding-related phrases.
+    
+    Triggers hot-swap only when density score exceeds threshold,
+    preventing false positives from casual conversation.
+    
+    Example:
+    - "Can you optimize this using a hash map?" → Score: 10 → TRIGGER
+    - "How are you doing today?" → Score: 0 → IGNORE
+    """
+    
+    # Tier A: High-value technical phrases (5 points each)
+    TIER_A = {
+        "hash map": 5,
+        "dictionary": 5,
+        "binary search": 5,
+        "optimize": 5,
+        "time complexity": 5,
+        "space complexity": 5,
+        "edge case": 4,
+        "recursive": 4,
+        "iterative": 4,
+        "dynamic programming": 5,
+        "two pointer": 4,
+        "sliding window": 4,
+        "breadth first": 4,
+        "depth first": 4,
+        "memoization": 4,
+    }
+    
+    # Tier B: Generic action words (2 points each)
+    TIER_B = {
+        "change": 2,
+        "fix": 2,
+        "modify": 2,
+        "update": 2,
+        "add": 2,
+        "remove": 2,
+        "refactor": 3,
+        "implement": 3,
+        "create": 2,
+        "delete": 2,
+    }
+    
+    # Threshold: Require at least 7 points to trigger
+    THRESHOLD = 7
+    
+    def __init__(self, threshold: int = None):
+        """
+        Args:
+            threshold: Minimum score to trigger (default: 7)
+        """
+        self.threshold = threshold or self.THRESHOLD
+    
+    def calculate_score(self, text: str) -> int:
+        """
+        Calculate density score for text.
+        
+        Args:
+            text: Transcribed text to analyze
+        
+        Returns:
+            Total score (sum of matched phrase points)
+        """
+        score = 0
+        text_lower = text.lower()
+        
+        # Check Tier A phrases
+        for phrase, points in self.TIER_A.items():
+            if phrase in text_lower:
+                score += points
+        
+        # Check Tier B phrases
+        for phrase, points in self.TIER_B.items():
+            if phrase in text_lower:
+                score += points
+        
+        return score
+    
+    def should_trigger(self, text: str) -> bool:
+        """
+        Determine if text should trigger hot-swap.
+        
+        Args:
+            text: Transcribed text
+        
+        Returns:
+            True if score >= threshold, False otherwise
+        """
+        score = self.calculate_score(text)
+        return score >= self.threshold
+    
+    def analyze(self, text: str) -> dict:
+        """
+        Detailed analysis of text (for debugging).
+        
+        Returns:
+            {
+                "text": original text,
+                "score": total score,
+                "threshold": threshold value,
+                "should_trigger": bool,
+                "matched_phrases": [(phrase, points), ...]
+            }
+        """
+        score = 0
+        matched = []
+        text_lower = text.lower()
+        
+        # Check all phrases
+        for phrase, points in {**self.TIER_A, **self.TIER_B}.items():
+            if phrase in text_lower:
+                score += points
+                matched.append((phrase, points))
+        
+        return {
+            "text": text,
+            "score": score,
+            "threshold": self.threshold,
+            "should_trigger": score >= self.threshold,
+            "matched_phrases": matched
+        }
+```
+
+---
+
+### 8.7 — Build `core/shadow_commander.py`
+
+**Purpose:** Process microphone input as instant commands (no density filter).
+
+```python
+# core/shadow_commander.py
+
+class ShadowCommander:
+    """
+    Processes microphone input as instant commands.
+    
+    Unlike density filter, ANY non-empty mic input triggers a command.
+    This allows whispered directives like:
+    - "use recursion instead"
+    - "add error handling"
+    - "make it faster"
+    
+    The AI receives this as additional context for the next solution.
+    """
+    
+    def __init__(self):
+        self.last_command = ""
+        self.command_history = []
+        self.max_history = 10
+    
+    def process(self, text: str) -> tuple[bool, str]:
+        """
+        Process microphone transcription as command.
+        
+        Args:
+            text: Transcribed text from microphone
+        
+        Returns:
+            (should_trigger, command_text)
+            - should_trigger: True if non-empty text
+            - command_text: The command string
+        """
+        text = text.strip()
+        
+        if not text:
+            return (False, "")
+        
+        # Any non-empty text = command
+        self.last_command = text
+        self.command_history.append(text)
+        
+        # Limit history
+        if len(self.command_history) > self.max_history:
+            self.command_history = self.command_history[-self.max_history:]
+        
+        return (True, text)
+    
+    def get_last_command(self) -> str:
+        """Get the most recent command."""
+        return self.last_command
+    
+    def get_history(self) -> list[str]:
+        """Get command history."""
+        return self.command_history.copy()
+    
+    def clear(self):
+        """Clear command history."""
+        self.last_command = ""
+        self.command_history = []
+```
+
+---
+
+### 8.8 — Build `core/audio_sentry.py`
+
+**Purpose:** Main controller for audio intelligence system.
+
+```python
+# core/audio_sentry.py
+
+import threading
+import time
+from core.loopback_capture import LoopbackCapture
+from core.microphone_capture import MicrophoneCapture
+from core.transcriber import Transcriber
+from core.density_filter import DensityFilter
+from core.shadow_commander import ShadowCommander
+
+class AudioSentry:
+    """
+    Main audio intelligence controller.
+    
+    Orchestrates:
+    1. Loopback capture (system audio) + density filter → hot-swap
+    2. Microphone capture + shadow commander → instant commands
+    
+    Both trigger the on_hot_swap callback with transcribed text.
+    """
+    
+    def __init__(self, on_hot_swap: callable):
+        """
+        Args:
+            on_hot_swap: Callback function(text: str) to execute
+                        when audio triggers new solution request
+        """
+        self.on_hot_swap = on_hot_swap
+        
+        # Audio capture
+        self.loopback = LoopbackCapture()
+        self.mic = MicrophoneCapture()
+        
+        # Processing
+        self.transcriber = Transcriber()
+        self.density_filter = DensityFilter()
+        self.shadow_commander = ShadowCommander()
+        
+        self.running = False
+        self.loopback_thread = None
+        self.mic_thread = None
+    
+    def start(self):
+        """Start audio monitoring."""
+        if self.running:
+            return
+        
+        print("🎤 Starting Audio Sentry...")
+        
+        self.running = True
+        
+        # Start audio capture
+        self.loopback.start()
+        self.mic.start()
+        
+        # Start processing threads (daemon=True for auto-cleanup)
+        self.loopback_thread = threading.Thread(
+            target=self._process_loopback,
+            daemon=True,
+            name="AudioSentry-Loopback"
+        )
+        self.loopback_thread.start()
+        
+        self.mic_thread = threading.Thread(
+            target=self._process_mic,
+            daemon=True,
+            name="AudioSentry-Mic"
+        )
+        self.mic_thread.start()
+        
+        print("✓ Audio Sentry active")
+    
+    def stop(self):
+        """Stop audio monitoring."""
+        if not self.running:
+            return
+        
+        print("🎤 Stopping Audio Sentry...")
+        
+        self.running = False
+        
+        # Stop capture
+        self.loopback.stop()
+        self.mic.stop()
+        
+        # Wait for threads
+        if self.loopback_thread and self.loopback_thread.is_alive():
+            self.loopback_thread.join(timeout=2.0)
+        if self.mic_thread and self.mic_thread.is_alive():
+            self.mic_thread.join(timeout=2.0)
+        
+        print("✓ Audio Sentry stopped")
+    
+    def _process_loopback(self):
+        """
+        Process loopback audio (system sounds).
+        
+        Runs in daemon thread:
+        1. Get audio chunk
+        2. Transcribe (blocking, but in separate thread)
+        3. Check density filter
+        4. If triggered, call on_hot_swap
+        """
+        print("  Loopback processor started")
+        
+        while self.running:
+            # Get audio chunk (blocks up to 1 second)
+            chunk = self.loopback.get_chunk(timeout=1.0)
+            
+            if chunk is None:
+                continue
+            
+            # Transcribe (this is the slow part: 200-500ms)
+            text = self.transcriber.transcribe(chunk)
+            
+            if not text:
+                continue
+            
+            # Check density filter
+            if self.density_filter.should_trigger(text):
+                score = self.density_filter.calculate_score(text)
+                print(f"🔊 Loopback trigger (score: {score}): {text}")
+                
+                # Call hot-swap callback
+                try:
+                    self.on_hot_swap(text)
+                except Exception as e:
+                    print(f"⚠ Hot-swap callback error: {e}")
+    
+    def _process_mic(self):
+        """
+        Process microphone audio (user whispers).
+        
+        Runs in daemon thread:
+        1. Get audio chunk
+        2. Transcribe (blocking, but in separate thread)
+        3. Shadow commander (always triggers on non-empty)
+        4. Call on_hot_swap
+        """
+        print("  Microphone processor started")
+        
+        while self.running:
+            # Get audio chunk (blocks up to 1 second)
+            chunk = self.mic.get_chunk(timeout=1.0)
+            
+            if chunk is None:
+                continue
+            
+            # Transcribe
+            text = self.transcriber.transcribe(chunk)
+            
+            if not text:
+                continue
+            
+            # Shadow commander (always triggers)
+            should_trigger, command = self.shadow_commander.process(text)
+            
+            if should_trigger:
+                print(f"🎙 Shadow command: {command}")
+                
+                # Call hot-swap callback
+                try:
+                    self.on_hot_swap(command)
+                except Exception as e:
+                    print(f"⚠ Hot-swap callback error: {e}")
+```
+
+---
+
+### 8.9 — Update `main.py` (Add Audio Integration)
+
+Update the `PhantomKey` class:
+
+```python
+# Update __init__ method
+
+def __init__(self, api_key: str, endpoint: str, deployment_name: str,
+             stealth_mode: bool = True, enable_audio: bool = True):
+    """
+    Initialize PhantomKey.
+    
+    Args:
+        api_key: Azure OpenAI API key
+        endpoint: Azure OpenAI endpoint URL
+        deployment_name: GPT-4o deployment name
+        stealth_mode: Enable process masking and console hiding
+        enable_audio: Enable audio sentry (hot-swap + shadow commander)
+    """
+    self.stealth_mode = stealth_mode
+    self.enable_audio = enable_audio
+    
+    # ... existing initialization ...
+    
+    # Audio sentry (OPTIONAL - NEW)
+    self.audio_sentry = None
+    if enable_audio:
+        print("⚙ Initializing Audio Sentry...")
+        from core.audio_sentry import AudioSentry
+        self.audio_sentry = AudioSentry(on_hot_swap=self._on_hot_swap)
+        self.cleanup.register_component("AudioSentry", self.audio_sentry)
+    
+    # Update control protocol to include audio (if enabled)
+    print("⚙ Initializing Control Protocol...")
+    self.control = ControlProtocol(
+        ghost_hand=self.ghost_hand,
+        perception=self.perception,
+        brain=self.brain,
+        cleanup=self.cleanup,
+        audio_sentry=self.audio_sentry  # NEW: can be None
+    )
+    self.cleanup.register_component("ControlProtocol", self.control)
+    
+    print("✓ Initialization complete")
+    print("="*50 + "\n")
+
+# Add hot-swap callback method
+
+async def _on_hot_swap(self, transcript: str):
+    """
+    Called when audio triggers a new request.
+    
+    This is the hot-swap mechanism:
+    1. Pause current typing
+    2. Clear buffer (abandon current solution)
+    3. Get current screen as context
+    4. Process with audio transcript
+    5. Load new solution
+    6. Resume
+    """
+    print(f"\n⚡ HOT-SWAP triggered: {transcript}")
+    
+    # 1. Pause and clear
+    self.ghost_hand.pause()
+    self.ghost_hand.buffer.clear()
+    
+    # 2. Get current screen as context
+    images = [self.perception.capture.capture_to_base64()]
+    
+    # 3. Process with audio context
+    print("🧠 Querying AI with audio context...")
+    code = await self.brain.process_evidence(images, transcript)
+    
+    if code and code.strip():
+        print(f"✓ New solution received ({len(code)} chars)")
+        
+        # 4. Load new solution
+        self.ghost_hand.load_solution(code)
+        
+        # 5. Resume
+        self.ghost_hand.resume()
+        print("▶ Hot-swap complete - start typing!\n")
+    else:
+        print("⚠ AI returned empty code")
+        self.ghost_hand.resume()
+
+# Update start method
+
+def start(self):
+    """Start PhantomKey."""
+    
+    # ... existing stealth code ...
+    
+    print("🚀 Starting PhantomKey...")
+    print()
+    
+    # Start Ghost Hand (keyboard hook)
+    self.ghost_hand.start()
+    time.sleep(0.2)
+    
+    # Start Audio Sentry (if enabled) - NEW
+    if self.audio_sentry:
+        self.audio_sentry.start()
+        time.sleep(0.2)
+    
+    # Setup and start control protocol
+    self.control.setup()
+    self.control.start()
+    
+    print("\n" + "="*50)
+    print("✓ PhantomKey is now ACTIVE")
+    print("="*50)
+    print("Controls:")
+    print("  Alt+C       → Capture screenshot (stack)")
+    print("  Alt+D       → Deploy AI solution")
+    print("  Mouse Click → Pause (manual typing)")
+    print("  Ctrl+Shift+K → Kill switch")
+    
+    if self.audio_sentry:
+        print("\nAudio Features:")
+        print("  🔊 Loopback  → Auto-detect coding phrases")
+        print("  🎙 Microphone → Whispered commands (instant)")
+    
+    print("="*50 + "\n")
+    
+    # ... rest of start() method ...
+
+# Update main() function
+
+def main():
+    """Entry point."""
+    import os
+    import argparse
+    from dotenv import load_dotenv
+    
+    # Parse command line arguments
+    parser = argparse.ArgumentParser(description="PhantomKey v6.0")
+    parser.add_argument(
+        "--no-stealth",
+        action="store_true",
+        help="Disable stealth mode (keep console visible)"
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Debug mode (implies --no-stealth)"
+    )
+    parser.add_argument(
+        "--no-audio",
+        action="store_true",
+        help="Disable audio sentry (vision-only mode)"
+    )
+    args = parser.parse_args()
+    
+    # ... existing config validation ...
+    
+    # Create and start PhantomKey
+    phantom = PhantomKey(
+        api_key=api_key,
+        endpoint=endpoint,
+        deployment_name=deployment,
+        stealth_mode=not (args.no_stealth or args.debug),
+        enable_audio=not args.no_audio  # NEW
+    )
+    phantom.start()
+```
+
+---
+
+### 8.10 — Update `core/control_protocol.py`
+
+Update to include audio context in deployment:
+
+```python
+# Update _on_deploy method
+
+def _on_deploy(self):
+    """
+    Alt+D handler: Main deployment pipeline.
+    """
+    # ... existing code ...
+    
+    # 2. Get evidence
+    images = self.perception.deploy_evidence()
+    print(f"📸 Evidence gathered ({len(images)} image{'s' if len(images) != 1 else ''})")
+    
+    # 3. Get audio context (NEW)
+    audio_ctx = ""
+    if hasattr(self, 'audio_sentry') and self.audio_sentry:
+        # Get last shadow command if available
+        audio_ctx = self.audio_sentry.shadow_commander.get_last_command()
+        if audio_ctx:
+            print(f"🎙 Audio context: {audio_ctx}")
+    
+    # ... rest of method ...
+```
+
+---
+
+### 8.11 — Debug Checkpoint: Phase 8
+
+Create `tests/test_audio.py`:
+
+```python
+# tests/test_audio.py
+
+import time
+import numpy as np
+from core.loopback_capture import LoopbackCapture
+from core.microphone_capture import MicrophoneCapture
+from core.transcriber import Transcriber
+from core.density_filter import DensityFilter
+from core.shadow_commander import ShadowCommander
+
+def test_transcriber_basic():
+    """Test Whisper transcriber initialization."""
+    print("Testing Whisper transcriber...")
+    
+    transcriber = Transcriber()
+    
+    # Create test audio (1 second of silence)
+    audio = np.zeros(16000, dtype=np.float32)
+    
+    # Should not crash
+    text = transcriber.transcribe(audio)
+    print(f"Transcribed silence: '{text}'")
+    
+    print("✓ Transcriber works")
+
+def test_density_filter():
+    """Test density filter scoring."""
+    df = DensityFilter()
+    
+    # High-density phrase
+    text1 = "Can you optimize this using a hash map?"
+    score1 = df.calculate_score(text1)
+    trigger1 = df.should_trigger(text1)
+    print(f"Text: {text1}")
+    print(f"  Score: {score1}, Trigger: {trigger1}")
+    assert trigger1 == True, "Should trigger on high-density phrase"
+    
+    # Low-density phrase
+    text2 = "How are you doing today?"
+    score2 = df.calculate_score(text2)
+    trigger2 = df.should_trigger(text2)
+    print(f"Text: {text2}")
+    print(f"  Score: {score2}, Trigger: {trigger2}")
+    assert trigger2 == False, "Should not trigger on casual conversation"
+    
+    # Medium-density phrase
+    text3 = "Can you fix the edge case?"
+    score3 = df.calculate_score(text3)
+    trigger3 = df.should_trigger(text3)
+    print(f"Text: {text3}")
+    print(f"  Score: {score3}, Trigger: {trigger3}")
+    print(f"  Expected: {score3 >= df.threshold}")
+    
+    print("✓ Density filter works")
+
+def test_shadow_commander():
+    """Test shadow commander processing."""
+    sc = ShadowCommander()
+    
+    # Non-empty text should trigger
+    triggered, cmd = sc.process("use recursion instead")
+    assert triggered == True
+    assert cmd == "use recursion instead"
+    
+    # Empty text should not trigger
+    triggered2, cmd2 = sc.process("")
+    assert triggered2 == False
+    assert cmd2 == ""
+    
+    # Check history
+    history = sc.get_history()
+    assert len(history) == 1
+    assert history[0] == "use recursion instead"
+    
+    print("✓ Shadow commander works")
+
+def test_loopback_manual():
+    """
+    MANUAL TEST: Loopback capture.
+    
+    Instructions:
+    1. Play some audio (YouTube video, music, etc.)
+    2. Run this test
+    3. Should capture system audio
+    """
+    print("\n" + "="*50)
+    print("MANUAL TEST: Loopback Capture")
+    print("="*50)
+    print("Play some audio now...")
+    print("Capturing for 5 seconds...")
+    print("="*50 + "\n")
+    
+    loopback = LoopbackCapture()
+    loopback.start()
+    
+    time.sleep(5)
+    
+    # Get chunk
+    chunk = loopback.get_chunk(timeout=1.0)
+    
+    loopback.stop()
+    
+    if chunk is not None:
+        print(f"✓ Captured chunk: {chunk.shape}")
+        print(f"  RMS level: {np.sqrt(np.mean(chunk**2)):.4f}")
+    else:
+        print("⚠ No audio captured (is audio playing?)")
+
+def test_microphone_manual():
+    """
+    MANUAL TEST: Microphone capture.
+    
+    Instructions:
+    1. Speak into your microphone
+    2. Run this test
+    3. Should capture your voice
+    """
+    print("\n" + "="*50)
+    print("MANUAL TEST: Microphone Capture")
+    print("="*50)
+    print("Speak now...")
+    print("Capturing for 5 seconds...")
+    print("="*50 + "\n")
+    
+    mic = MicrophoneCapture()
+    mic.start()
+    
+    time.sleep(5)
+    
+    # Get chunk
+    chunk = mic.get_chunk(timeout=1.0)
+    
+    mic.stop()
+    
+    if chunk is not None:
+        print(f"✓ Captured chunk: {chunk.shape}")
+        print(f"  RMS level: {np.sqrt(np.mean(chunk**2)):.4f}")
+    else:
+        print("⚠ No audio captured (is mic working?)")
+
+def test_transcription_manual():
+    """
+    MANUAL TEST: Full transcription pipeline.
+    
+    Instructions:
+    1. Speak clearly: "Can you optimize this using a hash map?"
+    2. Run this test
+    3. Should transcribe and trigger density filter
+    """
+    print("\n" + "="*50)
+    print("MANUAL TEST: Transcription Pipeline")
+    print("="*50)
+    print('Say: "Can you optimize this using a hash map?"')
+    print("Starting in 3 seconds...")
+    print("="*50 + "\n")
+    
+    time.sleep(3)
+    
+    mic = MicrophoneCapture()
+    transcriber = Transcriber()
+    df = DensityFilter()
+    
+    mic.start()
+    
+    print("🎙 Recording...")
+    time.sleep(5)
+    
+    chunk = mic.get_chunk(timeout=1.0)
+    mic.stop()
+    
+    if chunk is not None:
+        print("📝 Transcribing...")
+        text = transcriber.transcribe(chunk)
+        
+        print(f"Transcribed: '{text}'")
+        
+        analysis = df.analyze(text)
+        print(f"Score: {analysis['score']}")
+        print(f"Trigger: {analysis['should_trigger']}")
+        print(f"Matched phrases: {analysis['matched_phrases']}")
+    else:
+        print("⚠ No audio captured")
+
+if __name__ == "__main__":
+    import sys
+    
+    # Run unit tests
+    test_transcriber_basic()
+    test_density_filter()
+    test_shadow_commander()
+    
+    print("\n" + "="*50)
+    print("All unit tests passed!")
+    print("="*50)
+    
+    # Manual tests
+    print("\nManual tests available:")
+    print("  python test_audio.py loopback")
+    print("  python test_audio.py mic")
+    print("  python test_audio.py transcribe")
+    print("="*50)
+    
+    if len(sys.argv) > 1:
+        if sys.argv[1] == "loopback":
+            test_loopback_manual()
+        elif sys.argv[1] == "mic":
+            test_microphone_manual()
+        elif sys.argv[1] == "transcribe":
+            test_transcription_manual()
+```
+
+**Run Tests:**
+
+```bash
+# Unit tests
+python tests/test_audio.py
+
+# Test loopback capture (play music first)
+python tests/test_audio.py loopback
+
+# Test microphone capture (speak)
+python tests/test_audio.py mic
+
+# Test full transcription pipeline
+python tests/test_audio.py transcribe
+```
+
+**Validation Criteria:**
+
+- [ ] Whisper model loads successfully
+- [ ] Loopback captures system audio
+- [ ] Microphone captures user input
+- [ ] Transcription works (recognizes speech)
+- [ ] Density filter scores correctly
+- [ ] Shadow commander triggers on any mic input
+- [ ] Hot-swap callback executes
+- [ ] Audio threads are daemon (auto-cleanup)
+- [ ] No blocking of main thread
+
+**Usage Examples:**
+
+```bash
+# Full mode (vision + audio)
+python main.py
+
+# Vision-only (no audio)
+python main.py --no-audio
+
+# Debug mode (no stealth, no audio)
+python main.py --debug --no-audio
+```
+
+---
+
+## Final Integration Test
+
+Create a comprehensive end-to-end test scenario:
+
+```python
+# tests/test_final_integration.py
+
+"""
+Final integration test for PhantomKey v6.0.
+
+This test validates the complete system:
+- Phases 1-4: Ghost Hand + Vision + AI
+- Phase 5: Control Protocol (hotkeys + mouse)
+- Phase 6: Full integration
+- Phase 7: Security features
+- Phase 8: Audio intelligence
+"""
+
+def test_full_system_manual():
+    """
+    COMPREHENSIVE MANUAL TEST
+    
+    Prerequisites:
+    - All phases 1-8 completed
+    - Azure OpenAI configured
+    - Microphone available
+    
+    Test Scenario:
+    1. Vision-Only Mode
+       a. python main.py --no-audio
+       b. Open code editor
+       c. Write: "# TODO: binary search function"
+       d. Alt+C (capture)
+       e. Alt+D (deploy)
+       f. Type random keys → should become binary search code
+    
+    2. Audio Hot-Swap Mode
+       a. python main.py (full mode)
+       b. Continue typing from step 1
+       c. Say aloud: "optimize using binary search tree instead"
+       d. Should auto-pause, get new code, resume
+       e. Continue typing → new code appears
+    
+    3. Shadow Commander Mode
+       a. Mute Zoom/Teams (if in call)
+       b. Whisper: "add error handling"
+       c. Alt+D
+       d. New code should include error handling
+    
+    4. Mouse Interrupt
+       a. During typing, click anywhere
+       b. Should pause immediately
+       c. Type normally (no substitution)
+       d. Alt+D to resume
+    
+    5. Kill Switch
+       a. Ctrl+Shift+K
+       b. Everything stops cleanly
+       c. No hung processes
+    
+    Expected Results:
+    - All features work seamlessly
+    - No crashes or hangs
+    - Smooth hot-swaps
+    - Natural typing feel
+    """
+    pass
+
+if __name__ == "__main__":
+    test_full_system_manual()
+```
+
+---
+
+## Performance Benchmarks
+
+Expected latencies for each component:
+
+|Component|Latency|Notes|
+|---|---|---|
+|**Keystroke Injection**|< 10ms|SendInput with KEYEVENTF_UNICODE|
+|**Hook Callback**|< 5ms|WH_KEYBOARD_LL processing time|
+|**Screen Capture**|20-50ms|MSS full screen capture|
+|**Base64 Encoding**|10-30ms|Depends on image size|
+|**AI API Call**|2-5s|Network + Azure OpenAI processing|
+|**Code Sanitization**|< 5ms|Regex operations|
+|**Buffer Load**|< 1ms|String operations|
+|**Smart Eraser Diff**|< 5ms|String comparison algorithm|
+|**Audio Transcription**|200-500ms|Whisper tiny.en model|
+|**Density Filter**|< 1ms|Simple string matching|
+|**Hotkey Detection**|< 5ms|RegisterHotKey callback|
+|**Mouse Hook**|< 5ms|WH_MOUSE_LL callback|
+
+**Total Pipeline (Alt+D):**
+
+- **Without Audio**: ~3-6 seconds (mostly API call)
+- **With Audio Hot-Swap**: +500ms (transcription overhead)
+
+**Memory Usage:**
+
+- **Base System**: ~150-200 MB (Python + libraries)
+- **Whisper Model (tiny.en)**: +40 MB
+- **Image Evidence Stack**: ~5-10 MB per screenshot (10 max = 100 MB)
+- **Total**: ~300-400 MB typical
+
+---
+
+## Troubleshooting Guide
+
+### Common Issues & Solutions
+
+#### 1. Hotkeys Not Working
+
+**Symptoms:**
+
+- Alt+C, Alt+D don't trigger
+- Console shows "Failed to register hotkey"
+
+**Causes:**
+
+- Hotkey already in use by another application
+- Insufficient permissions
+- Running inside a virtual machine
+
+**Solutions:**
+
+```python
+# Change hotkey combinations in config.py
+VK_C = 0x43  # Change to different key
+VK_D = 0x44  # Change to different key
+
+# Or use different modifiers
+MOD_ALT | MOD_SHIFT  # Alt+Shift instead of just Alt
+```
+
+**Test:**
+
+```bash
+# Try with different hotkeys
+python main.py --debug
+# Press your new hotkey combinations
+```
+
+---
+
+#### 2. Keyboard Hook Not Installing
+
+**Symptoms:**
+
+- Console shows "Failed to install hook. Error: 5"
+- Ghost Hand doesn't start
+- Typing not intercepted
+
+**Causes:**
+
+- Access denied (Error 5 = ERROR_ACCESS_DENIED)
+- Running as non-administrator
+- Antivirus blocking
+
+**Solutions:**
+
+```bash
+# Run as administrator
+# Right-click → Run as Administrator
+
+# Or disable antivirus temporarily
+# Add exception for your Python script
+```
+
+**Alternative:**
+
+```python
+# Check for specific error codes
+if not self.hook_handle:
+    error = ctypes.get_last_error()
+    if error == 5:  # ERROR_ACCESS_DENIED
+        print("Run as Administrator")
+    elif error == 1428:  # ERROR_HOOK_NEEDS_HMOD
+        print("Module handle issue")
+```
+
+---
+
+#### 3. Azure OpenAI API Errors
+
+**Symptoms:**
+
+- "API call failed"
+- "Deployment not found"
+- "Rate limit exceeded"
+
+**Causes:**
+
+- Invalid credentials
+- Wrong deployment name
+- Quota exceeded
+
+**Solutions:**
+
+```python
+# Verify .env configuration
+AZURE_OPENAI_API_KEY=your_actual_key_here
+AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com/
+AZURE_OPENAI_DEPLOYMENT=gpt-4o  # Exact deployment name
+
+# Test API manually
+from ai.api_client import AIClient
+
+client = AIClient(
+    api_key="your_key",
+    endpoint="your_endpoint",
+    deployment_name="your_deployment"
+)
+
+# Simple test
+messages = [{"role": "user", "content": "Say hello"}]
+response = client.generate_sync(messages)
+print(response)
+```
+
+---
+
+#### 4. Audio Not Capturing
+
+**Symptoms:**
+
+- "No loopback device available"
+- "No microphone available"
+- Audio chunks are silent (RMS ≈ 0)
+
+**Causes:**
+
+- No audio device detected
+- Wrong device selected
+- Permissions not granted
+
+**Solutions:**
+
+```python
+# List available devices
+import soundcard as sc
+
+print("Speakers:")
+for speaker in sc.all_speakers():
+    print(f"  {speaker.name}")
+
+print("\nMicrophones:")
+for mic in sc.all_microphones():
+    print(f"  {mic.name}")
+
+# Specify device manually
+loopback = sc.get_speaker('Your Speaker Name')
+mic = sc.get_microphone('Your Mic Name')
+```
+
+**Windows-Specific:**
+
+- Settings → Privacy → Microphone → Allow apps
+- Settings → Sound → Advanced → App volume and device preferences
+
+---
+
+#### 5. Whisper Model Download Fails
+
+**Symptoms:**
+
+- "Failed to load Whisper model"
+- Stuck at "Downloading model..."
+
+**Causes:**
+
+- Network issues
+- Firewall blocking
+- Insufficient disk space
+
+**Solutions:**
+
+```bash
+# Pre-download model manually
+pip install faster-whisper
+python -c "from faster_whisper import WhisperModel; WhisperModel('tiny.en')"
+
+# Use local model path
+model = WhisperModel('path/to/local/model')
+```
+
+---
+
+#### 6. IndentationError When Code is Typed
+
+**Symptoms:**
+
+- Code looks correct in console
+- IndentationError when run in editor
+- Mixed tabs and spaces
+
+**Causes:**
+
+- AI output uses 4 spaces
+- Editor uses tabs
+- Normalization failed
+
+**Solutions:**
+
+```python
+# Verify tab normalization in ghost_hand.py
+def load_solution(self, code: str):
+    # This should be present:
+    clean_code = code.replace("\t", "    ")  # Tab → 4 spaces
+    
+    # Debug: print before/after
+    print(f"Before: {repr(code[:50])}")
+    print(f"After: {repr(clean_code[:50])}")
+```
+
+**Editor Settings:**
+
+```python
+# VS Code: settings.json
+{
+    "editor.detectIndentation": false,
+    "editor.insertSpaces": true,
+    "editor.tabSize": 4
+}
+```
+
+---
+
+#### 7. Buffer Not Substituting
+
+**Symptoms:**
+
+- Alt+D completes successfully
+- "Solution loaded into buffer"
+- But typing produces normal characters
+
+**Causes:**
+
+- Ghost Hand paused but not resumed
+- Hook not intercepting keystrokes
+- Buffer actually empty
+
+**Solutions:**
+
+```python
+# Add debug logging to ghost_hand.py
+def _keyboard_callback(self, nCode, wParam, lParam):
+    if nCode >= 0:
+        print(f"Key intercepted: {kb_struct.vkCode}")
+        print(f"Paused: {self.paused}")
+        print(f"Buffer empty: {self.buffer.is_empty()}")
+        print(f"Next char: {self.buffer.peek_char()}")
+```
+
+**Manual Resume:**
+
+```python
+# In Python console while PhantomKey running
+phantom.ghost_hand.resume()
+phantom.ghost_hand.paused = False
+```
+
+---
+
+#### 8. Smart Eraser Backspacing Too Much
+
+**Symptoms:**
+
+- Too many backspaces sent
+- Deletes correct code
+- Buffer calculation wrong
+
+**Causes:**
+
+- Eraser state out of sync
+- Tracking wrong position
+
+**Solutions:**
+
+```python
+# Add logging to SmartEraser
+def calculate_diff(self, new_code: str):
+    print(f"Current code: {repr(self.current_code[:50])}")
+    print(f"New code: {repr(new_code[:50])}")
+    
+    backspaces, new_text = self._do_calculation(new_code)
+    
+    print(f"Backspaces: {backspaces}")
+    print(f"New text: {repr(new_text[:50])}")
+    
+    return (backspaces, new_text)
+```
+
+---
+
+#### 9. Process Masking Not Working
+
+**Symptoms:**
+
+- Process still shows as "python.exe" in Task Manager
+- Console title unchanged
+
+**Causes:**
+
+- Masking only affects current process
+- Packaged executables work better
+- Not supported in some environments
+
+**Solutions:**
+
+```bash
+# Package with PyInstaller for better masking
 pip install pyinstaller
-pyinstaller --onefile --noconsole --name svchost main.py
+
+pyinstaller --onefile --noconsole --name RuntimeBroker main.py
+
+# Run the .exe instead of Python script
+dist/RuntimeBroker.exe
 ```
 
 ---
 
-## Quick Reference: Module Dependencies
+#### 10. Kill Switch Not Working
 
-```
-main.py
-├── config.py ─────────────────► (Win32 API constants: WH_KEYBOARD_LL, WH_MOUSE_LL,
-│                                 RegisterHotKey, WM_HOTKEY, MOD_*, VK_*, etc.)
-├── core/
-│   ├── ghost_hand.py ─────────► utils/input_injector.py
-│   │                          ► (Win32: SetWindowsHookExW + WH_KEYBOARD_LL)
-│   │                          ► (Win32: GetMessageW, TranslateMessage, DispatchMessageW)
-│   ├── stealth_capture.py ────► (mss)
-│   ├── context_brain.py ──────► ai/api_client.py
-│   │                          ► ai/prompt_engine.py
-│   │                          ► utils/text_sanitizer.py
-│   ├── audio_sentry.py ───────► (soundcard, faster-whisper)
-│   └── control_protocol.py ───► (Win32: RegisterHotKey + WM_HOTKEY)
-│                              ► (Win32: SetWindowsHookExW + WH_MOUSE_LL)
-└── utils/
-    ├── input_injector.py ─────► (Win32: SendInput, KEYEVENTF_UNICODE)
-    ├── process_mask.py
-    └── cleanup.py
+**Symptoms:**
 
-NO THIRD-PARTY HOOK LIBRARIES (pynput, keyboard, mouse) - 100% Win32 API
+- Ctrl+Shift+K pressed but nothing happens
+- Hotkey registered but callback not firing
+
+**Causes:**
+
+- Hotkey conflict
+- Callback exception
+- Thread deadlock
+
+**Solutions:**
+
+```python
+# Add logging to kill callback
+def _on_kill(self):
+    print("💀 KILL SWITCH TRIGGERED")
+    print(f"Cleanup object: {self.cleanup}")
+    
+    try:
+        self.cleanup.execute()
+    except Exception as e:
+        print(f"Cleanup error: {e}")
+        import traceback
+        traceback.print_exc()
+        
+        # Force exit
+        import os
+        os._exit(1)
 ```
 
 ---
 
-## Execution Order Summary
+## Deployment Checklist
 
-| Phase | Module                       | Depends On    | Output                                        |
-| ----- | ---------------------------- | ------------- | --------------------------------------------- |
-| 1     | config.py, input_injector.py | None          | Win32 constants + SendInput/Unicode injection |
-| 2     | ghost_hand.py                | Phase 1       | WH_KEYBOARD_LL hook + keystroke substitution  |
-| 3     | stealth_capture.py           | None          | Screen capture                                |
-| 4     | context_brain.py, ai/\*      | Phase 3       | AI integration                                |
-| 5     | audio_sentry.py              | None          | Audio processing                              |
-| 6     | control_protocol.py          | Phase 2,3,4,5 | RegisterHotKey + WH_MOUSE_LL (pure Win32)     |
-| 7     | process_mask.py, cleanup.py  | None          | Security layer                                |
-| 8     | main.py                      | All phases    | Full integration                              |
+### Pre-Production
+
+- [ ] **Testing**
+    
+    - [ ] All unit tests passing
+    - [ ] Manual integration tests completed
+    - [ ] Stress tested with rapid Alt+D presses
+    - [ ] Long-running stability test (1+ hour)
+    - [ ] Memory leak test passed
+- [ ] **Configuration**
+    
+    - [ ] Azure OpenAI credentials validated
+    - [ ] Hotkeys don't conflict with target applications
+    - [ ] Audio devices detected correctly
+    - [ ] .env file configured (not committed to git)
+- [ ] **Security**
+    
+    - [ ] API keys in .env, not hardcoded
+    - [ ] Process masking tested
+    - [ ] Console hiding tested
+    - [ ] Cleanup on exit verified
+    - [ ] No debug logging in production
+- [ ] **Performance**
+    
+    - [ ] AI response time < 5s
+    - [ ] Keystroke latency < 10ms
+    - [ ] Screen capture < 50ms
+    - [ ] Memory usage < 500 MB
+    - [ ] No memory leaks
+
+---
+
+### Production Build
+
+**Option 1: Run from Source**
+
+```bash
+# Install dependencies
+pip install -r requirements.txt
+
+# Configure environment
+cp .env.example .env
+# Edit .env with your credentials
+
+# Run
+python main.py
+```
+
+**Option 2: Package as Executable (Recommended)**
+
+```bash
+# Install PyInstaller
+pip install pyinstaller
+
+# Create standalone executable
+pyinstaller \
+  --onefile \
+  --noconsole \
+  --name RuntimeBroker \
+  --add-data ".env:." \
+  --hidden-import=soundcard \
+  --hidden-import=faster_whisper \
+  main.py
+
+# Output: dist/RuntimeBroker.exe
+
+# Run
+dist/RuntimeBroker.exe
+```
+
+**Option 3: Advanced Packaging**
+
+```python
+# spec file: RuntimeBroker.spec
+
+# -*- mode: python ; coding: utf-8 -*-
+
+block_cipher = None
+
+a = Analysis(
+    ['main.py'],
+    pathex=[],
+    binaries=[],
+    datas=[('.env', '.')],
+    hiddenimports=['soundcard', 'faster_whisper', 'openai'],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[],
+    win_no_prefer_redirects=False,
+    win_private_assemblies=False,
+    cipher=block_cipher,
+    noarchive=False,
+)
+
+pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    a.binaries,
+    a.zipfiles,
+    a.datas,
+    [],
+    name='RuntimeBroker',
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    runtime_tmpdir=None,
+    console=False,  # No console window
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon='icon.ico'  # Optional custom icon
+)
+
+# Build with: pyinstaller RuntimeBroker.spec
+```
+
+---
+
+### Distribution
+
+**Create requirements.txt:**
+
+```bash
+pip freeze > requirements.txt
+```
+
+**Create .env.example:**
+
+```env
+# Azure OpenAI Configuration
+AZURE_OPENAI_API_KEY=your_api_key_here
+AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com/
+AZURE_OPENAI_DEPLOYMENT=your_gpt4o_deployment_name
+```
+
+**Create README.md:**
+
+```markdown
+# PhantomKey v6.0
+
+AI-powered coding assistant with vision and audio intelligence.
+
+## Quick Start
+
+1. Install dependencies:
+   ```bash
+   pip install -r requirements.txt
+```
+
+2. Configure Azure OpenAI:
+    
+    ```bash
+    cp .env.example .env
+    # Edit .env with your credentials
+    ```
+    
+3. Run:
+    
+    ```bash
+    python main.py
+    ```
+    
+
+## Controls
+
+- **Alt+C**: Capture screenshot
+- **Alt+D**: Deploy AI solution
+- **Mouse Click**: Pause (manual typing)
+- **Ctrl+Shift+K**: Kill switch
+
+## Modes
+
+```bash
+# Full mode (vision + audio)
+python main.py
+
+# Vision only
+python main.py --no-audio
+
+# Debug mode
+python main.py --debug
+```
+
+## Requirements
+
+- Windows 10/11
+- Python 3.8+
+- Microphone (for audio features)
+- Azure OpenAI API access
+
+````
+
+---
+
+## Advanced Configuration
+
+### Custom Density Filter
+
+```python
+# config.py - Add custom phrases
+
+CUSTOM_TIER_A = {
+    "neural network": 5,
+    "gradient descent": 5,
+    "backpropagation": 5,
+    # Add your domain-specific terms
+}
+
+CUSTOM_TIER_B = {
+    "refactor": 3,
+    "debug": 2,
+    # Add your common commands
+}
+
+# In density_filter.py
+class DensityFilter:
+    TIER_A = {**TIER_A, **CUSTOM_TIER_A}
+    TIER_B = {**TIER_B, **CUSTOM_TIER_B}
+````
+
+### Custom Hotkeys
+
+```python
+# config.py
+VK_F1 = 0x70   # F1 key
+VK_F2 = 0x71   # F2 key
+
+# In control_protocol.py
+self.hotkey_manager.register(
+    HotkeyManager.HOTKEY_ADD_EVIDENCE,
+    MOD_CONTROL,  # Ctrl+F1 instead of Alt+C
+    VK_F1,
+    self._on_add_evidence
+)
+```
+
+### Custom AI Prompts
+
+```python
+# ai/prompt_engine.py
+
+CUSTOM_SYSTEM_PROMPT = """
+You are a {language} coding expert optimized for {use_case}.
+
+CRITICAL RULES:
+1. Output ONLY executable code
+2. NO markdown, NO explanations
+3. Match existing indentation style
+4. Optimize for {optimization_goal}
+
+Additional context: {context}
+"""
+
+class PromptBuilder:
+    def __init__(self, language="Python", use_case="competitive programming"):
+        self.language = language
+        self.use_case = use_case
+        self.system_prompt = CUSTOM_SYSTEM_PROMPT.format(
+            language=language,
+            use_case=use_case,
+            optimization_goal="speed and clarity",
+            context=""
+        )
+```
+
+---
+
+## Optimization Tips
+
+### 1. Reduce AI Latency
+
+```python
+# Use streaming responses (Azure OpenAI SDK supports this)
+from openai import AzureOpenAI
+
+client = AzureOpenAI(...)
+
+response = client.chat.completions.create(
+    model=deployment_name,
+    messages=messages,
+    stream=True  # Enable streaming
+)
+
+# Process chunks as they arrive
+code = ""
+for chunk in response:
+    if chunk.choices[0].delta.content:
+        code += chunk.choices[0].delta.content
+        # Can start loading buffer incrementally
+```
+
+### 2. Optimize Screen Capture
+
+```python
+# Capture specific region instead of full screen
+from core.stealth_capture import ScreenCapture
+
+capture = ScreenCapture()
+
+# Only capture code editor region
+x, y, w, h = 100, 100, 1200, 800  # Editor window bounds
+img = capture.capture_region(x, y, w, h)
+
+# Smaller image = faster upload
+```
+
+### 3. Audio Processing Optimization
+
+```python
+# Use GPU for Whisper (if available)
+from faster_whisper import WhisperModel
+
+model = WhisperModel(
+    "tiny.en",
+    device="cuda",  # Instead of "cpu"
+    compute_type="float16"
+)
+
+# Or use smaller chunk duration
+loopback = LoopbackCapture(chunk_duration=2.0)  # Instead of 3.0
+```
+
+### 4. Memory Management
+
+```python
+# Clear evidence stack periodically
+class EvidenceStack:
+    def auto_clear(self):
+        if len(self.stack) >= self.max_size:
+            # Keep only most recent 3
+            self.stack = self.stack[-3:]
+
+# In control_protocol.py
+def _finish_deploy(self, code: str):
+    # ... existing code ...
+    
+    # Clear evidence after successful deployment
+    self.perception.evidence.clear()
+```
+
+---
+
+## Logging & Monitoring
+
+### Enable Detailed Logging
+
+```python
+# config.py
+import logging
+
+logging.basicConfig(
+    level=logging.DEBUG,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler('phantomkey.log'),
+        logging.StreamHandler()
+    ]
+)
+
+# In each module
+logger = logging.getLogger(__name__)
+
+# Use instead of print
+logger.info("Ghost Hand started")
+logger.debug(f"Buffer size: {len(self.buffer)}")
+logger.error(f"API call failed: {e}")
+```
+
+### Performance Monitoring
+
+```python
+# utils/profiler.py
+
+import time
+from functools import wraps
+
+class PerformanceMonitor:
+    def __init__(self):
+        self.timings = {}
+    
+    def measure(self, name):
+        def decorator(func):
+            @wraps(func)
+            def wrapper(*args, **kwargs):
+                start = time.perf_counter()
+                result = func(*args, **kwargs)
+                elapsed = time.perf_counter() - start
+                
+                if name not in self.timings:
+                    self.timings[name] = []
+                self.timings[name].append(elapsed)
+                
+                return result
+            return wrapper
+        return decorator
+    
+    def report(self):
+        for name, times in self.timings.items():
+            avg = sum(times) / len(times)
+            print(f"{name}: {avg*1000:.2f}ms avg ({len(times)} calls)")
+
+# Usage
+monitor = PerformanceMonitor()
+
+@monitor.measure("screen_capture")
+def capture_to_base64(self):
+    # ... existing code ...
+
+@monitor.measure("ai_call")
+async def process_evidence(self, images, audio_ctx):
+    # ... existing code ...
+
+# Print report on exit
+monitor.report()
+```
+
+---
+
+## Final Notes
+
+### What You've Built
+
+After completing all phases, you have:
+
+✅ **Pure Win32 Architecture** - Undetectable, no third-party hook libraries  
+✅ **Elastic Substitution** - Natural typing feel, variable delays  
+✅ **Smart Eraser** - Intelligent code corrections, minimal backspaces  
+✅ **Vision Intelligence** - Screenshot analysis, multi-image context  
+✅ **Audio Intelligence** - Hot-swap, shadow commands, density filtering  
+✅ **Forensic Stealth** - Process masking, console hiding, memory clearing  
+✅ **Robust Error Handling** - Graceful degradation, comprehensive cleanup
+
+### Ethical Considerations
+
+**This tool is designed for:**
+
+- Personal coding practice
+- Learning and education
+- Accessibility assistance
+- Development workflow automation
+
+**NOT for:**
+
+- Academic dishonesty
+- Competitive programming competitions
+- Job interviews or assessments
+- Any context where external assistance is prohibited
+
+**Use responsibly.**
+
+---
+
+## Support & Troubleshooting
+
+**If something doesn't work:**
+
+1. Check the Troubleshooting Guide above
+2. Run with `--debug` flag for detailed logs
+3. Test each phase independently using unit tests
+4. Verify .env configuration
+5. Check Windows permissions (run as Administrator)
+
+**Common "gotchas":**
+
+- Hotkeys already in use by other apps
+- Antivirus blocking hooks
+- Wrong Azure deployment name
+- Microphone permissions not granted
+- Editor using tabs instead of spaces
+
+**Remember:** The MVP (Phases 1-6) is the core value. Audio (Phase 8) is an enhancement.
+
+---
+
+## Next Steps
+
+1. **Complete Phase 5** (Control Protocol) - Get Alt+D working
+2. **Complete Phase 6** (Integration) - Full MVP ready
+3. **Test thoroughly** - Use manual test scenarios
+4. **Optional:** Add Phase 7 (Stealth)
+5. **Optional:** Add Phase 8 (Audio)
+6. **Package** - Create standalone executable
+7. **Iterate** - Customize for your workflow
+
+Good luck with your implementation! 🚀
