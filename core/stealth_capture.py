@@ -256,18 +256,26 @@ class StealthPerception:
         img_b64 = self.capture.capture_to_base64()
         self.evidence.push(img_b64)
 
-    def deploy_evidence(self) -> list[str]:
+    def deploy_evidence(self, capture_on_deploy: bool = True) -> list[str]:
         """
         Alt+D handler: Get all evidence images for AI processing.
         
-        If the evidence stack is empty, auto-captures the current screen.
-        This ensures the AI always has at least one screenshot to analyze.
+        By default, captures a new screenshot at deploy time before flushing.
+        This ensures the AI has the current state plus all previously captured images.
+        
+        Args:
+            capture_on_deploy: If True, capture current screen before flushing (default: True)
         
         Returns:
             List of base64-encoded image strings
         """
+        # Optionally capture current screen at deploy moment
+        if capture_on_deploy:
+            img_b64 = self.capture.capture_to_base64()
+            self.evidence.push(img_b64)
+        
+        # If still empty (capture_on_deploy=False and no previous captures), auto-capture
         if self.evidence.is_empty():
-            # Auto-capture current screen
             img_b64 = self.capture.capture_to_base64()
             return [img_b64]
         

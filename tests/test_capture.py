@@ -225,13 +225,14 @@ class TestStealthPerception(unittest.TestCase):
         self.assertEqual(self.perception.get_evidence_count(), 3)
 
     def test_deploy_evidence_returns_all(self):
-        """deploy_evidence() should return all accumulated images."""
+        """deploy_evidence() should return all accumulated images plus deploy capture."""
         self.perception.add_evidence()
         self.perception.add_evidence()
         
+        # deploy_evidence auto-captures, so 2 + 1 = 3
         result = self.perception.deploy_evidence()
         
-        self.assertEqual(len(result), 2)
+        self.assertEqual(len(result), 3)
         # Should be valid base64 PNG
         for img_b64 in result:
             decoded = base64.b64decode(img_b64)
@@ -242,7 +243,8 @@ class TestStealthPerception(unittest.TestCase):
         self.perception.add_evidence()
         self.perception.add_evidence()
         
-        self.perception.deploy_evidence()
+        result = self.perception.deploy_evidence()
+        self.assertEqual(len(result), 3)  # 2 + deploy capture
         
         self.assertFalse(self.perception.has_evidence())
         self.assertEqual(self.perception.get_evidence_count(), 0)

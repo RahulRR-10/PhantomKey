@@ -12,8 +12,8 @@ import ctypes
 from ctypes import wintypes
 import threading
 
-# Add parent directory to path
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# Add parent directory to path for imports
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.stealth_capture import StealthPerception
 from config import WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN, WM_QUIT
@@ -103,23 +103,25 @@ class CaptureController:
         # Check for Alt+D
         elif vk_code == VK_D and self.is_alt_pressed():
             print("\n🚀 Alt+D detected - Deploying evidence...")
-            images = self.perception.deploy_evidence()
-            print(f"✓ Retrieved {len(images)} image(s)")
             
-            # Show preview and save
+            # Get ALL images (deploy_evidence auto-captures current screen too)
+            images = self.perception.deploy_evidence()  # Auto-captures deploy-moment screenshot
+            print(f"✓ Retrieved {len(images)} image(s) (includes deploy-moment capture)")
+            
+            # Save ALL images
             if images:
-                preview = images[0][:100]
-                print(f"\nFirst image preview (base64):")
-                print(f"{preview}...")
-                print(f"Total length: {len(images[0])} characters")
-                
-                # Auto-save with timestamp
                 import base64
-                filename = f"evidence_{int(time.time())}.png"
-                png_bytes = base64.b64decode(images[0])
-                with open(filename, 'wb') as f:
-                    f.write(png_bytes)
-                print(f"✓ Auto-saved to {filename}")
+                timestamp = int(time.time())
+                
+                print(f"\nSaving all {len(images)} images:")
+                for i, img_b64 in enumerate(images):
+                    filename = f"evidence_{timestamp}_{i+1}.png"
+                    png_bytes = base64.b64decode(img_b64)
+                    with open(filename, 'wb') as f:
+                        f.write(png_bytes)
+                    print(f"  ✓ Saved {filename} ({len(img_b64)} chars)")
+                
+                print(f"\n✓ All {len(images)} images saved!")
             
             print(f"Evidence stack is now: {self.perception.get_evidence_count()} image(s)\n")
             return 1  # Block the key
