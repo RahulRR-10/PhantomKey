@@ -1,0 +1,296 @@
+# ============================================================
+# PhantomKey v6.0 - Stealth Screen Capture Module
+# ============================================================
+# Provides stealthy screen capture using mss library.
+# MSS (Multiple Screen Shot) uses native APIs and doesn't
+# trigger common GetDC hooks that some monitoring tools watch.
+#
+# Components:
+# - ScreenCapture: Low-level capture using mss
+# - EvidenceStack: Thread-safe FIFO stack for captured images
+# - StealthPerception: Controller for Alt+C/Alt+D workflow
+# ============================================================
+
+import mss
+import mss.tools
+import base64
+import threading
+import io
+from PIL import Image
+import sys
+import os
+
+# Add parent directory to path for imports
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+# ============================================================
+# ScreenCapture Class
+# ============================================================
+
+class ScreenCapture:
+    """
+    Low-level screen capture using mss library.
+    
+    MSS is preferred over pyautogui/PIL.ImageGrab because:
+    - It uses native Windows APIs (GDI)
+    - Faster capture (doesn't go through higher-level abstractions)
+    - Less likely to trigger monitoring hooks
+    - Supports multi-monitor setups
+    """
+
+    def __init__(self):
+        # Note: mss.mss() should be created fresh for each capture
+        # to avoid issues with multi-threading
+        pass
+
+    def _get_mss(self):
+        """Get a fresh mss instance for thread safety."""
+        return mss.mss()
+
+    def capture_full(self) -> bytes:
+        """
+        Capture the entire primary monitor.
+        
+        Returns:
+            PNG image as bytes
+        """
+        with self._get_mss() as sct:
+            # Monitor 1 is the primary monitor (monitor 0 is "all monitors combined")
+            monitor = sct.monitors[1]
+            screenshot = sct.grab(monitor)
+            
+            # Convert to PNG bytes
+            png_bytes = mss.tools.to_png(screenshot.rgb, screenshot.size)
+            return png_bytes
+
+    def capture_region(self, x: int, y: int, w: int, h: int) -> bytes:
+        """
+        Capture a specific region of the screen.
+        
+        Args:
+            x: Left coordinate
+            y: Top coordinate
+            w: Width
+            h: Height
+            
+        Returns:
+            PNG image as bytes
+        """
+        with self._get_mss() as sct:
+            region = {
+                "left": x,
+                "top": y,
+                "width": w,
+                "height": h
+            }
+            screenshot = sct.grab(region)
+            
+            # Convert to PNG bytes
+            png_bytes = mss.tools.to_png(screenshot.rgb, screenshot.size)
+            return png_bytes
+
+    def capture_to_base64(self) -> str:
+        """
+        Capture the entire primary monitor and encode as base64.
+        
+        This is the format needed for OpenAI Vision API.
+        
+        Returns:
+            Base64-encoded PNG string
+        """
+        png_bytes = self.capture_full()
+        b64_string = base64.b64encode(png_bytes).decode('utf-8')
+        return b64_string
+
+    def capture_region_to_base64(self, x: int, y: int, w: int, h: int) -> str:
+        """
+        Capture a specific region and encode as base64.
+        
+        Args:
+            x: Left coordinate
+            y: Top coordinate
+            w: Width
+            h: Height
+            
+        Returns:
+            Base64-encoded PNG string
+        """
+        png_bytes = self.capture_region(x, y, w, h)
+        b64_string = base64.b64encode(png_bytes).decode('utf-8')
+        return b64_string
+
+    def save_capture(self, filepath: str) -> None:
+        """
+        Capture and save to file (for debugging).
+        
+        Args:
+            filepath: Path to save the PNG file
+        """
+        png_bytes = self.capture_full()
+        with open(filepath, 'wb') as f:
+            f.write(png_bytes)
+
+
+# ============================================================
+# EvidenceStack Class
+# ============================================================
+
+class EvidenceStack:
+    """
+    Thread-safe FIFO stack for storing captured screenshots.
+    
+    Used to accumulate evidence (screenshots) between Alt+C presses,
+    then flush all at once when Alt+D is pressed.
+    
+    FIFO behavior: When max_size is reached, oldest images are evicted.
+    """
+
+    def __init__(self, max_size: int = 10):
+        """
+        Initialize the evidence stack.
+        
+        Args:
+            max_size: Maximum number of images to store (default: 10)
+        """
+        self.stack = []            # List of base64 images
+        self.max_size = max_size
+        self.lock = threading.Lock()
+
+    def push(self, image_b64: str) -> None:
+        """
+        Add a new image to the stack.
+        
+        If stack is at max capacity, the oldest image is evicted (FIFO).
+        
+        Args:
+            image_b64: Base64-encoded image string
+        """
+        with self.lock:
+            self.stack.append(image_b64)
+            
+            # Enforce max size - remove oldest if over capacity
+            while len(self.stack) > self.max_size:
+                self.stack.pop(0)  # Remove oldest (first) element
+
+    def flush(self) -> list[str]:
+        """
+        Return all images and clear the stack.
+        
+        Returns:
+            List of base64-encoded image strings
+        """
+        with self.lock:
+            images = self.stack.copy()
+            self.stack.clear()
+            return images
+
+    def peek(self) -> list[str]:
+        """
+        Return all images without clearing the stack.
+        
+        Returns:
+            List of base64-encoded image strings
+        """
+        with self.lock:
+            return self.stack.copy()
+
+    def is_empty(self) -> bool:
+        """
+        Check if the stack is empty.
+        
+        Returns:
+            True if no images in stack
+        """
+        with self.lock:
+            return len(self.stack) == 0
+
+    def clear(self) -> None:
+        """Clear all images from the stack."""
+        with self.lock:
+            self.stack.clear()
+
+    def size(self) -> int:
+        """
+        Get the current number of images in the stack.
+        
+        Returns:
+            Number of images
+        """
+        with self.lock:
+            return len(self.stack)
+
+
+# ============================================================
+# StealthPerception Controller
+# ============================================================
+
+class StealthPerception:
+    """
+    Controller for the screen capture workflow.
+    
+    Workflow:
+    1. User presses Alt+C → add_evidence() captures and stores screenshot
+    2. User can press Alt+C multiple times to accumulate evidence
+    3. User presses Alt+D → deploy_evidence() returns all images and clears stack
+    4. If stack is empty on Alt+D, auto-capture current screen
+    """
+
+    def __init__(self, max_evidence: int = 10):
+        """
+        Initialize the perception controller.
+        
+        Args:
+            max_evidence: Maximum number of screenshots to store
+        """
+        self.capture = ScreenCapture()
+        self.evidence = EvidenceStack(max_size=max_evidence)
+
+    def add_evidence(self) -> None:
+        """
+        Alt+C handler: Capture current screen and add to evidence stack.
+        
+        This is called when user presses Alt+C to capture a screenshot
+        that will be sent to the AI when Alt+D is pressed.
+        """
+        img_b64 = self.capture.capture_to_base64()
+        self.evidence.push(img_b64)
+
+    def deploy_evidence(self) -> list[str]:
+        """
+        Alt+D handler: Get all evidence images for AI processing.
+        
+        If the evidence stack is empty, auto-captures the current screen.
+        This ensures the AI always has at least one screenshot to analyze.
+        
+        Returns:
+            List of base64-encoded image strings
+        """
+        if self.evidence.is_empty():
+            # Auto-capture current screen
+            img_b64 = self.capture.capture_to_base64()
+            return [img_b64]
+        
+        return self.evidence.flush()
+
+    def get_evidence_count(self) -> int:
+        """
+        Get the number of screenshots currently stored.
+        
+        Returns:
+            Number of screenshots in evidence stack
+        """
+        return self.evidence.size()
+
+    def clear_evidence(self) -> None:
+        """Clear all stored evidence without deploying."""
+        self.evidence.clear()
+
+    def has_evidence(self) -> bool:
+        """
+        Check if there is any evidence stored.
+        
+        Returns:
+            True if evidence stack has images
+        """
+        return not self.evidence.is_empty()

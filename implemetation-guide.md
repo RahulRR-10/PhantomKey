@@ -12,7 +12,7 @@
 **Solution:** This guide uses **100% native Win32 APIs** via `ctypes`:
 - `WH_KEYBOARD_LL` for keystroke interception
 - `WH_MOUSE_LL` for mouse click detection (touch interrupt)
-- `RegisterHotKey` for global hotkeys (Alt+S, Alt+D, Ctrl+Shift+K)
+- `RegisterHotKey` for global hotkeys (Alt+C, Alt+D, Ctrl+Shift+K)
 - `SendInput` with `KEYEVENTF_UNICODE` for character injection
 
 **Benefits:**
@@ -1358,7 +1358,7 @@ if __name__ == "__main__":
            self.evidence = EvidenceStack()
 
        def add_evidence(self):
-           # Alt+S handler: capture and push
+           # Alt+C handler: capture and push
            img = self.capture.capture_to_base64()
            self.evidence.push(img)
 
@@ -1906,7 +1906,7 @@ This phase replaces all `pynput` usage with native Win32 APIs:
        """
        
        # Hotkey IDs (arbitrary, just need to be unique)
-       HOTKEY_ADD_EVIDENCE = 1      # Alt+S
+       HOTKEY_ADD_EVIDENCE = 1      # Alt+C
        HOTKEY_DEPLOY = 2            # Alt+D
        HOTKEY_KILL = 3              # Ctrl+Shift+K
        
@@ -1970,7 +1970,7 @@ This phase replaces all `pynput` usage with native Win32 APIs:
                    hk_id = msg.wParam
                    if hk_id in self.callbacks:
                        _, _, callback = self.callbacks[hk_id]
-                       # Run callback (Alt+D, Alt+S, etc.)
+                       # Run callback (Alt+D, Alt+C, etc.)
                        try:
                            callback()
                        except Exception as e:
@@ -2141,7 +2141,7 @@ This phase replaces all `pynput` usage with native Win32 APIs:
        Orchestrates hotkeys, touch interrupts, and the main deploy pipeline.
        
        Now uses pure Win32 APIs:
-       - RegisterHotKey for Alt+S, Alt+D, Ctrl+Shift+K
+       - RegisterHotKey for Alt+C, Alt+D, Ctrl+Shift+K
        - WH_MOUSE_LL for touch interrupt detection
        """
        
@@ -2159,7 +2159,7 @@ This phase replaces all `pynput` usage with native Win32 APIs:
        
        def setup(self):
            """Register all hotkeys with Win32 RegisterHotKey API."""
-           # Alt+S: Add evidence (screenshot)
+           # Alt+C: Add evidence (screenshot)
            self.hotkey_manager.register(
                HotkeyManager.HOTKEY_ADD_EVIDENCE,
                MOD_ALT,
@@ -2194,7 +2194,7 @@ This phase replaces all `pynput` usage with native Win32 APIs:
            self.touch_interrupt.stop()
        
        def _on_add_evidence(self):
-           """Alt+S handler: Capture and stack screenshot."""
+           """Alt+C handler: Capture and stack screenshot."""
            self.perception.add_evidence()
            # Optional: play subtle sound/notification
        
@@ -2403,7 +2403,7 @@ def test_control_protocol_manual():
     MANUAL TEST: Full control protocol integration.
     
     1. Start PhantomKey
-    2. Press Alt+S → Should capture screenshot
+    2. Press Alt+C → Should capture screenshot
     3. Press Alt+D → Should trigger AI pipeline
     4. Click mouse → Should pause
     5. Press Alt+D → Should resume
@@ -2412,7 +2412,7 @@ def test_control_protocol_manual():
     print("\n" + "="*50)
     print("MANUAL TEST: Control Protocol")
     print("="*50)
-    print("1. Alt+S: Add evidence (screenshot)")
+    print("1. Alt+C: Add evidence (screenshot)")
     print("2. Alt+D: Deploy (AI pipeline)")
     print("3. Mouse click: Pause")
     print("4. Ctrl+Shift+K: Kill")
@@ -2432,10 +2432,10 @@ if __name__ == "__main__":
 
 **Validation Criteria:**
 
-- [ ] RegisterHotKey successfully registers Alt+S, Alt+D, Ctrl+Shift+K
+- [ ] RegisterHotKey successfully registers Alt+C, Alt+D, Ctrl+Shift+K
 - [ ] WM_HOTKEY messages received and callbacks triggered
 - [ ] WH_MOUSE_LL hook installs and detects clicks
-- [ ] Alt+S captures screenshot silently
+- [ ] Alt+C captures screenshot silently
 - [ ] Alt+D triggers full pipeline
 - [ ] Ctrl+Shift+K kills everything cleanly
 - [ ] Mouse click pauses ghost hand
@@ -2746,7 +2746,7 @@ def test_full_pipeline_manual():
     Manual test procedure:
     1. Start PhantomKey
     2. Open Notepad
-    3. Press Alt+S to capture
+    3. Press Alt+C to capture
     4. Press Alt+D to deploy
     5. Type random keys
     6. Verify code appears
@@ -2814,7 +2814,7 @@ def test_memory_leak():
 **Validation Criteria:**
 
 - [ ] All modules initialize without error
-- [ ] Full Alt+S → Alt+D pipeline works
+- [ ] Full Alt+C → Alt+D pipeline works
 - [ ] Audio hot-swap interrupts correctly
 - [ ] Kill switch stops everything cleanly
 - [ ] No memory leaks after extended use
