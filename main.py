@@ -1,0 +1,334 @@
+# ============================================================
+# PhantomKey v6.0 - Main Entry Point
+# ============================================================
+# Orchestrates all components for the complete AI-powered
+# coding assistant with vision intelligence.
+#
+# Controls:
+#   Alt+C         - Capture screenshot (add to evidence)
+#   Alt+D         - Deploy AI solution (send to AI → inject code)
+#   Mouse Click   - Pause for manual typing
+#   Ctrl+Shift+K  - Kill switch (emergency stop)
+# ============================================================
+
+import sys
+import os
+import time
+import argparse
+import threading
+
+# Add current directory to path for imports
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from config import *
+from core.ghost_hand import GhostHand
+from core.stealth_capture import StealthPerception
+from core.context_brain import ContextBrain
+from core.control_protocol import ControlProtocol
+from ai.api_client import AIClient
+from utils.cleanup import Cleanup, get_cleanup
+
+
+class PhantomKey:
+    """
+    Main orchestrator for PhantomKey v6.0.
+    
+    Wires together:
+    - GhostHand: Keyboard interception and elastic substitution
+    - StealthPerception: Screen capture and evidence management
+    - ContextBrain: AI integration and context management
+    - ControlProtocol: Hotkeys and mouse interrupt handling
+    
+    Workflow:
+    1. User presses Alt+C to capture screenshots (evidence)
+    2. User presses Alt+D to deploy:
+       - GhostHand pauses
+       - Screenshots sent to Azure OpenAI with vision
+       - AI generates code
+       - Code loaded into GhostHand buffer
+       - GhostHand resumes
+    3. User types any keys → buffer content appears instead
+    4. Mouse click pauses GhostHand for manual typing
+    5. Alt+D resumes with new/continued solution
+    6. Ctrl+Shift+K kills everything
+    """
+    
+    def __init__(self, debug: bool = False):
+        """
+        Initialize PhantomKey.
+        
+        Args:
+            debug: Enable debug mode (verbose logging)
+        """
+        self.debug = debug
+        self._running = False
+        self._shutdown_event = threading.Event()
+        
+        # Initialize components
+        print("\n" + "="*50)
+        print("🔧 Initializing PhantomKey v6.0")
+        print("="*50)
+        
+        # 1. AI Client (from environment)
+        print("\n[1/5] Initializing AI Client...")
+        try:
+            self.ai_client = AIClient()
+            print("  ✓ Azure OpenAI client ready")
+        except Exception as e:
+            print(f"  ✗ Failed to initialize AI client: {e}")
+            print("\n⚠ Make sure your .env file is configured correctly:")
+            print("   AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com/")
+            print("   AZURE_OPENAI_API_KEY=your-api-key")
+            print("   AZURE_OPENAI_DEPLOYMENT=your-deployment-name")
+            raise
+        
+        # 2. Ghost Hand (keyboard interception)
+        print("\n[2/5] Initializing Ghost Hand...")
+        self.ghost_hand = GhostHand()
+        print("  ✓ Ghost Hand ready")
+        
+        # 3. Stealth Perception (screen capture)
+        print("\n[3/5] Initializing Stealth Perception...")
+        self.perception = StealthPerception()
+        print("  ✓ Stealth Perception ready")
+        
+        # 4. Context Brain (AI integration)
+        print("\n[4/5] Initializing Context Brain...")
+        self.brain = ContextBrain(ai_client=self.ai_client)
+        print("  ✓ Context Brain ready")
+        
+        # 5. Control Protocol (hotkeys + mouse)
+        print("\n[5/5] Initializing Control Protocol...")
+        self.control = ControlProtocol()
+        self._wire_control_handlers()
+        print("  ✓ Control Protocol ready")
+        
+        # Setup cleanup
+        self.cleanup = get_cleanup()
+        self.cleanup.register_component(self.control)
+        self.cleanup.register_component(self.ghost_hand)
+        
+        print("\n" + "="*50)
+        print("✓ PhantomKey initialization complete")
+        print("="*50)
+    
+    def _wire_control_handlers(self) -> None:
+        """Wire up control protocol handlers."""
+        self.control.set_capture_handler(self._on_capture)
+        self.control.set_deploy_handler(self._on_deploy)
+        self.control.set_kill_handler(self._on_kill)
+        self.control.set_interrupt_handler(self._on_interrupt)
+    
+    def _on_capture(self) -> None:
+        """Handler for Alt+C: Capture screenshot."""
+        try:
+            self.perception.add_evidence()
+            count = self.perception.get_evidence_count()
+            print(f"📸 Screenshot captured! Evidence stack: {count}")
+        except Exception as e:
+            print(f"⚠ Capture error: {e}")
+    
+    def _on_deploy(self) -> None:
+        """Handler for Alt+D: Deploy AI solution."""
+        try:
+            # 1. Pause GhostHand during AI processing
+            self.ghost_hand.pause()
+            print("⏸ Ghost Hand paused for deployment")
+            
+            # 2. Get evidence images
+            images = self.perception.deploy_evidence()
+            print(f"📷 Deploying with {len(images)} screenshot(s)")
+            
+            # 3. Get current ghost state (what's been typed)
+            ghost_state = self.ghost_hand.eraser.current_code
+            if ghost_state:
+                print(f"📝 Current code context: {len(ghost_state)} chars")
+            
+            # 4. Process with AI
+            print("🤖 Sending to Azure OpenAI...")
+            start_time = time.time()
+            
+            code = self.brain.process_evidence(
+                images=images,
+                audio_context=None,  # No audio in MVP
+                instruction=None     # Let AI figure it out from screenshots
+            )
+            
+            elapsed = time.time() - start_time
+            print(f"⏱ AI response received in {elapsed:.1f}s")
+            
+            # 5. Load solution if we got code
+            if code and code.strip():
+                self.ghost_hand.load_solution(code)
+                
+                # Get buffer info
+                remaining = len(self.ghost_hand.buffer.get_remaining())
+                print(f"✅ Solution loaded: {remaining} chars to type")
+                print("   Start typing any keys to inject the code!")
+            else:
+                print("⚠ AI returned empty response")
+            
+        except Exception as e:
+            print(f"⚠ Deployment error: {e}")
+            if self.debug:
+                import traceback
+                traceback.print_exc()
+        
+        finally:
+            # 6. Resume GhostHand
+            self.ghost_hand.resume()
+            print("▶ Ghost Hand resumed")
+    
+    def _on_interrupt(self) -> None:
+        """Handler for mouse click: Pause for manual typing."""
+        self.ghost_hand.pause()
+        print("🖱 Mouse click detected - Ghost Hand paused")
+        print("   Type manually, then press Alt+D to resume with AI")
+    
+    def _on_kill(self) -> None:
+        """Handler for Ctrl+Shift+K: Kill switch."""
+        print("\n💀 KILL SWITCH ACTIVATED!")
+        self._running = False
+        self._shutdown_event.set()
+        
+        # Execute cleanup
+        self.cleanup.execute_no_exit()
+    
+    def start(self) -> None:
+        """Start PhantomKey."""
+        if self._running:
+            return
+        
+        self._running = True
+        self._shutdown_event.clear()
+        
+        print("\n" + "="*50)
+        print("🚀 STARTING PHANTOMKEY")
+        print("="*50)
+        
+        # Start Ghost Hand (keyboard hook)
+        # Start it PAUSED so it doesn't interfere until Alt+D is pressed
+        self.ghost_hand.pause()  # Start paused
+        self.ghost_hand.start()
+        print("✓ Ghost Hand started (paused until first Alt+D)")
+        
+        # Start Control Protocol (hotkeys + mouse)
+        if self.control.start():
+            print("✓ Control Protocol started")
+        else:
+            print("⚠ Control Protocol failed to start")
+            return
+        
+        print("\n" + "="*50)
+        print("✅ PHANTOMKEY IS NOW ACTIVE")
+        print("="*50)
+        print("\nControls:")
+        print("  Alt+C         → Capture screenshot")
+        print("  Alt+D         → Deploy AI solution")
+        print("  Mouse Click   → Pause for manual typing")
+        print("  Ctrl+Shift+K  → Kill switch (exit)")
+        print("\n" + "="*50)
+        print("Waiting for commands... (Press Ctrl+Shift+K to exit)")
+        print("="*50 + "\n")
+    
+    def wait(self) -> None:
+        """Wait for shutdown signal."""
+        try:
+            while self._running and not self._shutdown_event.is_set():
+                self._shutdown_event.wait(timeout=0.5)
+        except KeyboardInterrupt:
+            print("\n\n⚠ Keyboard interrupt detected")
+            self._on_kill()
+    
+    def stop(self) -> None:
+        """Stop PhantomKey gracefully."""
+        if not self._running:
+            return
+        
+        self._running = False
+        self._shutdown_event.set()
+        
+        print("\n[PhantomKey] Stopping...")
+        
+        # Stop control protocol
+        self.control.stop()
+        
+        # Stop ghost hand
+        self.ghost_hand.stop()
+        
+        print("[PhantomKey] Stopped")
+
+
+def main():
+    """Main entry point."""
+    # Parse command line arguments
+    parser = argparse.ArgumentParser(
+        description="PhantomKey v6.0 - AI-powered coding assistant"
+    )
+    parser.add_argument(
+        '--debug',
+        action='store_true',
+        help='Enable debug mode (verbose logging)'
+    )
+    parser.add_argument(
+        '--test-api',
+        action='store_true',
+        help='Test Azure OpenAI API connection and exit'
+    )
+    
+    args = parser.parse_args()
+    
+    # Test API mode
+    if args.test_api:
+        print("Testing Azure OpenAI API connection...")
+        try:
+            client = AIClient()
+            if client.test_connection():
+                print("✓ API connection successful!")
+                sys.exit(0)
+            else:
+                print("✗ API connection failed!")
+                sys.exit(1)
+        except Exception as e:
+            print(f"✗ Error: {e}")
+            sys.exit(1)
+    
+    # Normal startup
+    print("\n" + "="*60)
+    print("  ██████╗ ██╗  ██╗ █████╗ ███╗   ██╗████████╗ ██████╗ ███╗   ███╗")
+    print("  ██╔══██╗██║  ██║██╔══██╗████╗  ██║╚══██╔══╝██╔═══██╗████╗ ████║")
+    print("  ██████╔╝███████║███████║██╔██╗ ██║   ██║   ██║   ██║██╔████╔██║")
+    print("  ██╔═══╝ ██╔══██║██╔══██║██║╚██╗██║   ██║   ██║   ██║██║╚██╔╝██║")
+    print("  ██║     ██║  ██║██║  ██║██║ ╚████║   ██║   ╚██████╔╝██║ ╚═╝ ██║")
+    print("  ╚═╝     ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝   ╚═╝    ╚═════╝ ╚═╝     ╚═╝")
+    print("                         ██╗  ██╗███████╗██╗   ██╗")
+    print("                         ██║ ██╔╝██╔════╝╚██╗ ██╔╝")
+    print("                         █████╔╝ █████╗   ╚████╔╝ ")
+    print("                         ██╔═██╗ ██╔══╝    ╚██╔╝  ")
+    print("                         ██║  ██╗███████╗   ██║   ")
+    print("                         ╚═╝  ╚═╝╚══════╝   ╚═╝   ")
+    print("                              v6.0 MVP")
+    print("="*60 + "\n")
+    
+    try:
+        # Create and start PhantomKey
+        phantom = PhantomKey(debug=args.debug)
+        phantom.start()
+        phantom.wait()
+        
+    except KeyboardInterrupt:
+        print("\n\n⚠ Interrupted by user")
+    
+    except Exception as e:
+        print(f"\n✗ Fatal error: {e}")
+        if args.debug:
+            import traceback
+            traceback.print_exc()
+        sys.exit(1)
+    
+    finally:
+        print("\n👋 PhantomKey exited")
+
+
+if __name__ == "__main__":
+    main()
