@@ -120,7 +120,7 @@ class PhantomKey:
         self.control.set_interrupt_handler(self._on_interrupt)
     
     def _on_capture(self) -> None:
-        """Handler for Alt+C: Capture screenshot."""
+        """Handler for Ctrl+Alt+[: Capture screenshot."""
         try:
             self.perception.add_evidence()
             count = self.perception.get_evidence_count()
@@ -130,14 +130,14 @@ class PhantomKey:
     
     def _on_deploy(self) -> None:
         """
-        Handler for Alt+D: Deploy AI solution with context-aware logic.
+        Handler for Ctrl+Alt+]: Deploy AI solution with context-aware logic.
         
         CASE A (Resume Only): If evidence stack is EMPTY:
-            - User has NOT requested a new solution (didn't press Alt+C)
+            - User has NOT requested a new solution (didn't press Ctrl+Alt+[)
             - Simply resume GhostHand to continue typing existing solution
             
         CASE B (Regenerate): If evidence stack HAS ITEMS:
-            - User manually added new context (pressed Alt+C) while paused
+            - User manually added new context (pressed Ctrl+Alt+[) while paused
             - Pause hand, grab evidence, call AI, load NEW solution, resume
         """
         # Check if evidence stack has new screenshots
@@ -145,13 +145,13 @@ class PhantomKey:
         
         # CASE A: No new evidence - just resume typing existing solution
         if not has_new_evidence:
-            print("▶ Alt+D: Resuming existing solution (no new evidence)")
+            print("▶ Ctrl+Alt+]: Resuming existing solution (no new evidence)")
             self.ghost_hand.resume()
             print("▶ Ghost Hand resumed")
             return
         
         # CASE B: New evidence exists - regenerate solution with AI
-        print("🔄 Alt+D: New evidence detected - regenerating solution...")
+        print("🔄 Ctrl+Alt+]: New evidence detected - regenerating solution...")
         
         try:
             # 1. Pause GhostHand during AI processing
@@ -235,10 +235,10 @@ class PhantomKey:
         print("="*50)
         
         # Start Ghost Hand (keyboard hook)
-        # Start it PAUSED so it doesn't interfere until Alt+D is pressed
+        # Start it PAUSED so it doesn't interfere until Ctrl+Alt+] is pressed
         self.ghost_hand.pause()  # Start paused
         self.ghost_hand.start()
-        print("✓ Ghost Hand started (paused until first Alt+D)")
+        print("✓ Ghost Hand started (paused until first Ctrl+Alt+])")
         
         # Start Control Protocol (hotkeys + mouse)
         if self.control.start():
@@ -251,8 +251,8 @@ class PhantomKey:
         print("✅ PHANTOMKEY IS NOW ACTIVE")
         print("="*50)
         print("\nControls:")
-        print("  Alt+C         → Capture screenshot")
-        print("  Alt+D         → Deploy AI solution")
+        print("  Ctrl+Alt+[         → Capture screenshot")
+        print("  Ctrl+Alt+]         → Deploy AI solution")
         print("  Mouse Click   → Pause for manual typing")
         print("  Ctrl+Shift+K  → Kill switch (exit)")
         print("\n" + "="*50)
