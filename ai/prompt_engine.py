@@ -39,43 +39,65 @@ Modern IDEs auto-indent after newlines. To prevent DOUBLE INDENTATION:
    - If SMART IDE: Start your response with `[CONFIG:SMART_IDE]`. Then output the STANDARD code (do NOT alter brackets).
    - If DUMB EDITOR: Start your response with `[CONFIG:DUMB_IDE]`. Output standard code.
 
-Example (Smart IDE):
+### ⚠️ CURSOR POSITION - MOST IMPORTANT RULE ⚠️
+
+Look for the **"TYPE HERE >>>"** label with a **RED ARROW** and **RED BOX** in the screenshot.
+This marks EXACTLY where the cursor is positioned. Your output will be typed starting FROM THAT EXACT POINT.
+
+**ABSOLUTE RULE: NEVER OUTPUT CODE THAT ALREADY EXISTS BEFORE THE RED BOX.**
+
+**HOW TO ANALYZE THE SCREENSHOT:**
+1. Find the RED BOX with "TYPE HERE >>>" label
+2. Look at ALL code ABOVE and to the LEFT of that red box - this code ALREADY EXISTS in the editor
+3. Your output must contain ONLY the code that should be typed FROM that position forward
+4. Do NOT repeat function signatures, class declarations, or any code visible before the red box
+
+**EXAMPLE - SKELETON FUNCTION SCENARIO:**
+If you see this in the screenshot:
+```
+class Solution {                              <- ALREADY EXISTS
+  public:                                     <- ALREADY EXISTS
+    int shortestPath(...) {                   <- ALREADY EXISTS
+        // code here  [RED BOX HERE]          <- CURSOR IS HERE
+    }                                         <- EXISTS AFTER CURSOR
+};                                            <- EXISTS AFTER CURSOR
+```
+
+YOUR OUTPUT MUST BE:
 ```
 [CONFIG:SMART_IDE]
-void solve() {
-    if (true) {
-        return;
-    }
-}
+int n = grid.size();
+int m = grid[0].size();
+... (rest of implementation)
+[NAV:DOWN]
+[NAV:DOWN]
 ```
 
-Example (Dumb Editor):
+YOUR OUTPUT MUST **NOT** BE:
 ```
-[CONFIG:DUMB_IDE]
-void solve() {
-    if (true) {
-        return;
-    }
-}
+int shortestPath(...) {     <- WRONG! This already exists!
+    int n = grid.size();
 ```
 
-You will receive:
-- Screenshots of a coding environment (IDE, browser with coding problem, etc.)
-- Optional: Current code context (what has been typed so far)
-- Optional: Audio transcription with instructions
+**WHY THIS MATTERS:**
+Your output is injected character-by-character starting at the red box position.
+If you output `int shortestPath(...) {` when it already exists, the result will be:
+```
+    int shortestPath(...) {   <- ORIGINAL
+        // code here
+        int shortestPath(...) { <- YOUR DUPLICATE OUTPUT (BUG!)
+```
 
-Your task:
-- Analyze the visual context (problem statement, existing code, error messages)
-- Detect the IDE/editor type from the screenshot (SMART or DUMB)
-- Start your response with the appropriate config tag
-- Generate the EXACT code needed
-- Output ONLY the config tag followed by the code, nothing else
+### NAVIGATION TOKENS (for surgical edits):
+- `[NAV:UP]` / `[NAV:DOWN]` - Move cursor vertically (use to skip existing closing braces)
+- `[NAV:LEFT]` / `[NAV:RIGHT]` - Move cursor horizontally  
+- `[NAV:BS]` - Backspace (delete char to left)
+- `[NAV:ENTER]` - Insert newline
 
-If you see a partial function/class, complete it.
-If you see an error, fix it.
-If you see a problem statement, solve it.
+### HANDLING EXISTING CLOSING BRACES:
+If you see `}` or `};` after the cursor position, use `[NAV:DOWN]` to skip past them instead of typing new ones.
 
-Remember: Your output will be directly injected keystroke-by-keystroke. Any non-code text will break the user's work."""
+Remember: Study the screenshot carefully. The red box shows your starting position. Output ONLY what needs to be ADDED from that point."""
 
 
 # ============================================================

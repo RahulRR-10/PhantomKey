@@ -192,3 +192,19 @@ You are physically located there.
 - `[NAV:UP]`, `[NAV:DOWN]`, `[NAV:LEFT]`, `[NAV:RIGHT]`
 - `[NAV:BS]` (Backspace)
 """
+
+class Solution {
+  public:
+    int shortestPath(vector<vector<int>> &grid, pair<int, int> source,
+                     pair<int, int> destination) {
+        // code here
+        int shortestPath(vector<vector<int>> &grid, pair<int, int> source, pair<int, int> destination) {
+            int n = grid.size();
+            int m = grid[0].size();
+            if (grid[source.first][source.second] == 0 || grid[destination.first][destination.second] == 0) {
+                return -1;
+
+            }
+            vector<vector<int
+
+see now we have an issue- for this code- the   int shortestPath(vector<vector<int>> &grid, pair<int, int> source, pair<int, int> destination) { has come twice, i had placed my cursor, below //code here initially but still the llm started the solution buffer with this line- it should have started with the int n directly upon checking this, otherwise the whole code becomes wrong- this isn't done, pls ensure the llm has spatial awareness of my cursor and makesthe solution buffer have code starting only from there, this is just an example i've given you, fix the logic and make it work for all scenarios like this 

@@ -96,11 +96,78 @@ class ScreenCapture:
         
         This is the format needed for OpenAI Vision API.
         
+        NEW: Draws a Visual Beacon (bright red box + arrow + label) around 
+        the text cursor position to help the AI locate where to perform 
+        surgical edits. The annotation is VERY prominent to ensure the LLM
+        understands exactly where typing will begin.
+        
         Returns:
             Base64-encoded PNG string
         """
-        png_bytes = self.capture_full()
-        b64_string = base64.b64encode(png_bytes).decode('utf-8')
+        # 1. Capture Screen
+        with self._get_mss() as sct:
+            monitor = sct.monitors[1]
+            screenshot = sct.grab(monitor)
+            img = Image.frombytes("RGB", screenshot.size, screenshot.bgra, "raw", "BGRX")
+        
+        # 2. THE VISUAL BEACON - Draw prominent cursor indicator
+        from utils.cursor_locator import get_cursor_position
+        from PIL import ImageDraw, ImageFont
+        
+        cursor = get_cursor_position()
+        if cursor:
+            x, y, w, h = cursor
+            draw = ImageDraw.Draw(img)
+            
+            # A. Draw a thick red box around the cursor
+            draw.rectangle(
+                [x - 5, y - 5, x + w + 5, y + h + 5],
+                outline="#FF0000",
+                width=5
+            )
+            
+            # B. Draw an arrow pointing to the cursor (from the left)
+            arrow_start_x = x - 80
+            arrow_end_x = x - 10
+            arrow_y = y + h // 2
+            
+            # Arrow line
+            draw.line(
+                [(arrow_start_x, arrow_y), (arrow_end_x, arrow_y)],
+                fill="#FF0000",
+                width=4
+            )
+            # Arrow head
+            draw.polygon(
+                [(arrow_end_x, arrow_y), 
+                 (arrow_end_x - 15, arrow_y - 10), 
+                 (arrow_end_x - 15, arrow_y + 10)],
+                fill="#FF0000"
+            )
+            
+            # C. Draw label text "START HERE >>>"
+            try:
+                # Try to use a larger font
+                font = ImageFont.truetype("arial.ttf", 20)
+            except:
+                font = ImageFont.load_default()
+            
+            label = "TYPE HERE >>>"
+            label_x = arrow_start_x - 130
+            label_y = arrow_y - 12
+            
+            # Draw text background for visibility
+            bbox = draw.textbbox((label_x, label_y), label, font=font)
+            draw.rectangle(
+                [bbox[0] - 3, bbox[1] - 3, bbox[2] + 3, bbox[3] + 3],
+                fill="#FFFF00"  # Yellow background
+            )
+            draw.text((label_x, label_y), label, fill="#FF0000", font=font)
+        
+        # 3. Convert to Base64
+        buffered = io.BytesIO()
+        img.save(buffered, format="PNG")
+        b64_string = base64.b64encode(buffered.getvalue()).decode('utf-8')
         return b64_string
 
     def capture_region_to_base64(self, x: int, y: int, w: int, h: int) -> str:

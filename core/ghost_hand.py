@@ -35,6 +35,10 @@ from config import (
     VK_RETURN,
     VK_TAB,
     VK_DOWN,
+    VK_UP,
+    VK_LEFT,
+    VK_RIGHT,
+    VK_BACK,
     EXTRA_INFO_FLAG,
 )
 from utils.input_injector import send_unicode_char, send_backspace, send_virtual_key
@@ -367,7 +371,28 @@ class GhostHand:
 
         if next_char is not None:
             # ============================================================
-            # SMART NAVIGATION EXECUTION
+            # NAVIGATION LOGIC (NEW - Surgical Editing Feature)
+            # ============================================================
+            # These control characters are inserted by load_solution when
+            # parsing [NAV:*] tokens from the AI output
+            if next_char == '\x11':  # DC1 - Up Arrow
+                send_virtual_key(VK_UP)
+                return 1
+            if next_char == '\x12':  # DC2 - Down Arrow (from [NAV:DOWN])
+                send_virtual_key(VK_DOWN)
+                return 1
+            if next_char == '\x13':  # DC3 - Left Arrow
+                send_virtual_key(VK_LEFT)
+                return 1
+            if next_char == '\x14':  # DC4 - Right Arrow
+                send_virtual_key(VK_RIGHT)
+                return 1
+            if next_char == '\x08':  # Backspace (from [NAV:BS])
+                send_virtual_key(VK_BACK)
+                return 1
+            
+            # ============================================================
+            # SMART CLOSURE LOGIC (EXISTING - Preserved)
             # ============================================================
             # \x1D (Group Separator) signals: We hit a marker that replaced a '}'
             # ACTION: Press Down Arrow ONLY (decoupled from Enter for granular control)
@@ -596,6 +621,16 @@ class GhostHand:
         
         # Reassemble with newlines
         processed_code = "\n".join(final_lines)
+        
+        # 6.5 NAVIGATION TOKEN PARSING (NEW - Surgical Editing Feature)
+        # Replace human-readable nav tokens with internal ASCII control chars
+        # These are processed in _keyboard_callback for cursor movement
+        processed_code = processed_code.replace("[NAV:UP]", "\x11")    # DC1 - Up Arrow
+        processed_code = processed_code.replace("[NAV:DOWN]", "\x12")  # DC2 - Down Arrow
+        processed_code = processed_code.replace("[NAV:LEFT]", "\x13")  # DC3 - Left Arrow
+        processed_code = processed_code.replace("[NAV:RIGHT]", "\x14") # DC4 - Right Arrow
+        processed_code = processed_code.replace("[NAV:BS]", "\x08")    # Backspace
+        processed_code = processed_code.replace("[NAV:ENTER]", "\n")   # Enter (maps to existing \n handling)
         
         # 7. Smart Eraser Calculation
         # Calculate how many backspaces needed to align old vs new
