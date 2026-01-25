@@ -370,14 +370,13 @@ class GhostHand:
             # SMART NAVIGATION EXECUTION
             # ============================================================
             # \x1D (Group Separator) signals: We hit a marker that replaced a '}'
-            # ACTION: Press Down Arrow (skip auto-brace) then Enter (new line)
+            # ACTION: Press Down Arrow ONLY (decoupled from Enter for granular control)
+            # This allows proper handling of "};", inline arrays, etc.
             if next_char == '\x1D':
-                # 1. Press DOWN to skip the auto-generated brace
+                # Press DOWN to skip the auto-generated brace
+                # NOTE: Enter is now handled separately via \n in the buffer
                 send_virtual_key(VK_DOWN)
                 time.sleep(0.02)
-                
-                # 2. Press ENTER to ensure we are on a fresh line for the next block
-                send_virtual_key(VK_RETURN)
                 
                 # Suppress original keystroke
                 return 1
@@ -511,17 +510,21 @@ class GhostHand:
 
     def load_solution(self, code: str) -> None:
         """
-        Loads solution with Deterministic Bracket Replacement.
+        Loads solution with Context-Aware Line Processing.
         
-        NEW APPROACH (Global Replacement Strategy):
-        - The AI now just tells us if it's a Smart IDE via [CONFIG:SMART_IDE] tag
-        - Python deterministically replaces ALL closing braces `}` with `\\x1D` marker
-        - This guarantees 100% coverage for nested functions, loops, classes, etc.
+        NEW APPROACH (Line-by-Line Strategy):
+        - Preserves inline arrays/lambdas (lines with both { and })
+        - Handles block closures with smart navigation
+        - Handles class endings (};) correctly
+        
+        MARKER SYSTEM:
+        - \x1D = VK_DOWN only (step over auto-brace)
+        - \n = VK_RETURN (newline)
+        These are decoupled for granular control.
         
         STAIRCASE FIX:
         - For non-Python languages, we FLATTEN all leading whitespace
         - The IDE handles indentation naturally after { and newlines
-        - This prevents double-indentation (AI spaces + IDE auto-indent)
         
         Args:
             code: Raw code from LLM (may contain [CONFIG:SMART_IDE] or [CONFIG:DUMB_IDE] tag)
@@ -560,18 +563,43 @@ class GhostHand:
             # ^\s+ = One or more whitespace chars at start of line
             clean_code = re.sub(r'(?m)^\s+', '', clean_code)
         
-        # 6. APPLY THE GLOBAL BRACE FIX (The "Foolproof" Logic)
-        # Instead of trusting the AI, WE strictly replace every closing brace.
-        # \x1D is our internal signal for "Down Arrow + Enter"
-        # This applies to brace-based languages (C++, Java, JS, etc.)
-        if is_smart_mode:
-            # Replace every '}' with '\x1D' to step over the IDE's auto-brace
-            # NOTE: We purposely leave the opening '{' alone because the IDE handles that
-            clean_code = clean_code.replace("}", "\x1D")
+        # 6. CONTEXT-AWARE LINE-BY-LINE PROCESSING
+        # This replaces the global brace replacement to handle inline arrays correctly
+        final_lines = []
+        source_lines = clean_code.split('\n')
+        
+        for line in source_lines:
+            stripped = line.strip()
+            
+            # CASE A: Inline Definition (Array/Lambda) -> Keep Intact
+            # If it opens AND closes on the same line, type it literally
+            # e.g., "int arr[] = {1, 2, 3};" or "auto f = []() { return 1; };"
+            if '{' in line and '}' in line:
+                final_lines.append(line)
+                continue
+            
+            if is_smart_mode:
+                # CASE B: Class/Struct Closer ("};")
+                # Logic: Down Arrow (skip '}') -> Type ';' -> (newline handled by next line)
+                if stripped == "};":
+                    final_lines.append("\x1D;")
+                    continue
+                
+                # CASE C: Standard Block Closer ("}")
+                # Logic: Down Arrow (skip '}') -> (newline handled by next line)
+                if stripped == "}":
+                    final_lines.append("\x1D")
+                    continue
+            
+            # CASE D: Normal Line -> Keep as-is
+            final_lines.append(line)
+        
+        # Reassemble with newlines
+        processed_code = "\n".join(final_lines)
         
         # 7. Smart Eraser Calculation
         # Calculate how many backspaces needed to align old vs new
-        backspaces, new_suffix = self.eraser.calculate_diff(clean_code)
+        backspaces, new_suffix = self.eraser.calculate_diff(processed_code)
         
         # 8. Perform the Deletion (Automatic)
         # We do this immediately so the user starts with a clean slate
@@ -585,6 +613,6 @@ class GhostHand:
         # 10. Sync the Eraser's internal state to the common prefix
         # This ensures the eraser knows where we are starting from
         # for any subsequent load_solution calls (hot-swap scenarios)
-        common_prefix_len = len(clean_code) - len(new_suffix)
-        self.eraser.current_code = clean_code[:common_prefix_len]
+        common_prefix_len = len(processed_code) - len(new_suffix)
+        self.eraser.current_code = processed_code[:common_prefix_len]
 
