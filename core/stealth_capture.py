@@ -8,7 +8,7 @@
 # Components:
 # - ScreenCapture: Low-level capture using mss
 # - EvidenceStack: Thread-safe FIFO stack for captured images
-# - StealthPerception: Controller for Alt+C/Alt+D workflow
+# - StealthPerception: Controller for Ctrl+Alt+[/Ctrl+Alt+] workflow
 # ============================================================
 
 import mss
@@ -207,8 +207,8 @@ class EvidenceStack:
     """
     Thread-safe FIFO stack for storing captured screenshots.
     
-    Used to accumulate evidence (screenshots) between Alt+C presses,
-    then flush all at once when Alt+D is pressed.
+    Used to accumulate evidence (screenshots) between Ctrl+Alt+[ presses,
+    then flush all at once when Ctrl+Alt+] is pressed.
     
     FIFO behavior: When max_size is reached, oldest images are evicted.
     """
@@ -297,10 +297,10 @@ class StealthPerception:
     Controller for the screen capture workflow.
     
     Workflow:
-    1. User presses Alt+C → add_evidence() captures and stores screenshot
-    2. User can press Alt+C multiple times to accumulate evidence
-    3. User presses Alt+D → deploy_evidence() returns all images and clears stack
-    4. If stack is empty on Alt+D, auto-capture current screen
+    1. User presses Ctrl+Alt+[ → add_evidence() captures and stores screenshot
+    2. User can press Ctrl+Alt+[ multiple times to accumulate evidence
+    3. User presses Ctrl+Alt+] → deploy_evidence() returns all images and clears stack
+    4. If stack is empty on Ctrl+Alt+], auto-capture current screen
     """
 
     def __init__(self, max_evidence: int = 10):
@@ -315,17 +315,17 @@ class StealthPerception:
 
     def add_evidence(self) -> None:
         """
-        Alt+C handler: Capture current screen and add to evidence stack.
+        Ctrl+Alt+[ handler: Capture current screen and add to evidence stack.
         
-        This is called when user presses Alt+C to capture a screenshot
-        that will be sent to the AI when Alt+D is pressed.
+        This is called when user presses Ctrl+Alt+[ to capture a screenshot
+        that will be sent to the AI when Ctrl+Alt+] is pressed.
         """
         img_b64 = self.capture.capture_to_base64()
         self.evidence.push(img_b64)
 
     def deploy_evidence(self, capture_on_deploy: bool = True) -> list[str]:
         """
-        Alt+D handler: Get all evidence images for AI processing.
+        Ctrl+Alt+] handler: Get all evidence images for AI processing.
         
         By default, captures a new screenshot at deploy time before flushing.
         This ensures the AI has the current state plus all previously captured images.

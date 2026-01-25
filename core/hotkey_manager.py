@@ -18,7 +18,7 @@ from typing import Optional, Callable, Dict
 from config import (
     WM_HOTKEY, WM_QUIT,
     MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_NOREPEAT,
-    VK_C, VK_D, VK_K
+    VK_C, VK_D, VK_K, VK_OEM_4, VK_OEM_6
 )
 
 # ============================================================
@@ -66,14 +66,14 @@ class HotkeyManager:
     Manages global hotkeys using Win32 RegisterHotKey API.
     
     Hotkeys:
-    - Alt+C: Add evidence (capture screenshot)
-    - Alt+D: Deploy AI solution
+    - Ctrl+Alt+[: Add evidence (capture screenshot)
+    - Ctrl+Alt+]: Deploy AI solution
     - Ctrl+Shift+K: Kill switch (emergency stop)
     
     Usage:
         manager = HotkeyManager()
-        manager.register(HotkeyManager.HOTKEY_ADD_EVIDENCE, MOD_ALT, VK_C, on_capture)
-        manager.register(HotkeyManager.HOTKEY_DEPLOY, MOD_ALT, VK_D, on_deploy)
+        manager.register(HotkeyManager.HOTKEY_ADD_EVIDENCE, MOD_CONTROL | MOD_ALT, VK_OEM_4, on_capture)
+        manager.register(HotkeyManager.HOTKEY_DEPLOY, MOD_CONTROL | MOD_ALT, VK_OEM_6, on_deploy)
         manager.register(HotkeyManager.HOTKEY_KILL, MOD_CONTROL | MOD_SHIFT, VK_K, on_kill)
         manager.start()
         # ... later ...
@@ -252,8 +252,8 @@ def create_default_hotkey_manager(
     Create a hotkey manager with the default PhantomKey hotkeys.
     
     Args:
-        on_capture: Callback for Alt+C (capture evidence)
-        on_deploy: Callback for Alt+D (deploy solution)
+        on_capture: Callback for Ctrl+Alt+[ (capture evidence)
+        on_deploy: Callback for Ctrl+Alt+] (deploy solution)
         on_kill: Callback for Ctrl+Shift+K (kill switch)
         
     Returns:
@@ -261,19 +261,19 @@ def create_default_hotkey_manager(
     """
     manager = HotkeyManager()
     
-    # Alt+C: Capture evidence
+    # Ctrl+Alt+[: Capture evidence
     manager.register(
         HotkeyManager.HOTKEY_ADD_EVIDENCE,
-        MOD_ALT,
-        VK_C,
+        MOD_CONTROL | MOD_ALT,
+        VK_OEM_4,
         on_capture
     )
     
-    # Alt+D: Deploy solution
+    # Ctrl+Alt+]: Deploy solution
     manager.register(
         HotkeyManager.HOTKEY_DEPLOY,
-        MOD_ALT,
-        VK_D,
+        MOD_CONTROL | MOD_ALT,
+        VK_OEM_6,
         on_deploy
     )
     

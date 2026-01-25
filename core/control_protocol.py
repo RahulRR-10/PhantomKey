@@ -16,7 +16,7 @@ import os
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from config import MOD_ALT, MOD_CONTROL, MOD_SHIFT, VK_C, VK_D, VK_K
+from config import MOD_ALT, MOD_CONTROL, MOD_SHIFT, VK_C, VK_D, VK_K, VK_OEM_4, VK_OEM_6
 from core.hotkey_manager import HotkeyManager
 from core.touch_interrupt import TouchInterrupt
 
@@ -26,16 +26,16 @@ class ControlProtocol:
     Orchestrates the PhantomKey control system.
     
     Responsibilities:
-    - Hotkey management (Alt+C, Alt+D, Ctrl+Shift+K)
+    - Hotkey management (Ctrl+Alt+[, Ctrl+Alt+], Ctrl+Shift+K)
     - Mouse click detection for interrupts
     - Deployment pipeline coordination
     - Component lifecycle management
     
     Control Flow:
-    1. Alt+C → Capture screenshot, add to evidence stack
-    2. Alt+D → Pause GhostHand, process evidence with AI, load solution
+    1. Ctrl+Alt+[ → Capture screenshot, add to evidence stack
+    2. Ctrl+Alt+] → Pause GhostHand, process evidence with AI, load solution
     3. Mouse Click → Pause GhostHand for manual typing
-    4. Alt+D (after click) → Resume with new/existing solution
+    4. Ctrl+Alt+] (after click) → Resume with new/existing solution
     5. Ctrl+Shift+K → Kill switch, stop everything
     
     Usage:
@@ -68,19 +68,19 @@ class ControlProtocol:
     
     def set_capture_handler(self, handler: Callable[[], None]) -> None:
         """
-        Set the handler for Alt+C (capture evidence).
+        Set the handler for Ctrl+Alt+[ (capture evidence).
         
         Args:
-            handler: Function to call when Alt+C is pressed
+            handler: Function to call when Ctrl+Alt+[ is pressed
         """
         self._on_capture = handler
     
     def set_deploy_handler(self, handler: Callable[[], None]) -> None:
         """
-        Set the handler for Alt+D (deploy solution).
+        Set the handler for Ctrl+Alt+] (deploy solution).
         
         Args:
-            handler: Function to call when Alt+D is pressed
+            handler: Function to call when Ctrl+Alt+] is pressed
         """
         self._on_deploy = handler
     
@@ -115,15 +115,15 @@ class ControlProtocol:
         # Register hotkeys
         self.hotkey_manager.register(
             HotkeyManager.HOTKEY_ADD_EVIDENCE,
-            MOD_ALT,
-            VK_C,
+            MOD_CONTROL | MOD_ALT,
+            VK_OEM_4,  # '[' key
             self._handle_capture
         )
         
         self.hotkey_manager.register(
             HotkeyManager.HOTKEY_DEPLOY,
-            MOD_ALT,
-            VK_D,
+            MOD_CONTROL | MOD_ALT,
+            VK_OEM_6,  # ']' key
             self._handle_deploy
         )
         
@@ -183,8 +183,8 @@ class ControlProtocol:
             return self._deploying
     
     def _handle_capture(self) -> None:
-        """Internal handler for Alt+C (capture evidence)."""
-        print("📸 Alt+C: Capturing evidence...")
+        """Internal handler for Ctrl+Alt+[ (capture evidence)."""
+        print("📸 Ctrl+Alt+[: Capturing evidence...")
         
         if self._on_capture is not None:
             try:
@@ -193,7 +193,7 @@ class ControlProtocol:
                 print(f"⚠ Error in capture handler: {e}")
     
     def _handle_deploy(self) -> None:
-        """Internal handler for Alt+D (deploy solution)."""
+        """Internal handler for Ctrl+Alt+] (deploy solution)."""
         # Prevent concurrent deployments
         with self._deploy_lock:
             if self._deploying:
@@ -201,7 +201,7 @@ class ControlProtocol:
                 return
             self._deploying = True
         
-        print("🚀 Alt+D: Deploying solution...")
+        print("🚀 Ctrl+Alt+]: Deploying solution...")
         
         try:
             # Reset interrupt flag so we can detect new clicks
@@ -298,7 +298,7 @@ class IntegratedControlProtocol(ControlProtocol):
         self.set_interrupt_handler(self._integrated_interrupt)
     
     def _integrated_capture(self) -> None:
-        """Integrated Alt+C handler."""
+        """Integrated Ctrl+Alt+[ handler."""
         if self.perception is not None:
             self.perception.add_evidence()
             count = self.perception.get_evidence_count()
@@ -308,14 +308,14 @@ class IntegratedControlProtocol(ControlProtocol):
     
     def _integrated_deploy(self) -> None:
         """
-        Integrated Alt+D handler with context-aware logic.
+        Integrated Ctrl+Alt+] handler with context-aware logic.
         
         CASE A (Resume Only): If evidence stack is EMPTY:
-            - User has NOT requested a new solution (didn't press Alt+S/Alt+C)
+            - User has NOT requested a new solution (didn't press Ctrl+Alt+[)
             - Simply resume GhostHand to continue typing existing solution
             
         CASE B (Regenerate): If evidence stack HAS ITEMS:
-            - User manually added new context (pressed Alt+C) while paused
+            - User manually added new context (pressed Ctrl+Alt+[) while paused
             - Pause hand, grab evidence, call AI, load NEW solution, resume
         """
         # Check if evidence stack is empty to determine action
@@ -327,14 +327,14 @@ class IntegratedControlProtocol(ControlProtocol):
         
         # CASE A: No new evidence - just resume typing existing solution
         if not has_new_evidence:
-            print("▶ Alt+D: Resuming existing solution (no new evidence)")
+            print("▶ Ctrl+Alt+]: Resuming existing solution (no new evidence)")
             if self.ghost_hand is not None and hasattr(self.ghost_hand, 'resume'):
                 self.ghost_hand.resume()
                 print("▶ GhostHand resumed")
             return
         
         # CASE B: New evidence exists - regenerate solution with AI
-        print("🔄 Alt+D: New evidence detected - regenerating solution...")
+        print("🔄 Ctrl+Alt+]: New evidence detected - regenerating solution...")
         
         # Pause GhostHand during AI processing
         if self.ghost_hand is not None and hasattr(self.ghost_hand, 'pause'):
@@ -376,7 +376,7 @@ class IntegratedControlProtocol(ControlProtocol):
         if self.ghost_hand is not None and hasattr(self.ghost_hand, 'pause'):
             self.ghost_hand.pause()
             print("⏸ GhostHand paused for manual input")
-            print("   Press Alt+D to resume with new solution")
+            print("   Press Ctrl+Alt+] to resume with new solution")
     
     def _integrated_kill(self) -> None:
         """Integrated kill switch handler."""

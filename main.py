@@ -5,8 +5,8 @@
 # coding assistant with vision intelligence.
 #
 # Controls:
-#   Alt+C         - Capture screenshot (add to evidence)
-#   Alt+D         - Deploy AI solution (send to AI → inject code)
+#   Ctrl+Alt+[    - Capture screenshot (add to evidence)
+#   Ctrl+Alt+]    - Deploy AI solution (send to AI → inject code)
 #   Mouse Click   - Pause for manual typing
 #   Ctrl+Shift+K  - Kill switch (emergency stop)
 # ============================================================
@@ -40,8 +40,8 @@ class PhantomKey:
     - ControlProtocol: Hotkeys and mouse interrupt handling
     
     Workflow:
-    1. User presses Alt+C to capture screenshots (evidence)
-    2. User presses Alt+D to deploy:
+    1. User presses Ctrl+Alt+[ to capture screenshots (evidence)
+    2. User presses Ctrl+Alt+] to deploy:
        - GhostHand pauses
        - Screenshots sent to Azure OpenAI with vision
        - AI generates code
@@ -49,7 +49,7 @@ class PhantomKey:
        - GhostHand resumes
     3. User types any keys → buffer content appears instead
     4. Mouse click pauses GhostHand for manual typing
-    5. Alt+D resumes with new/continued solution
+    5. Ctrl+Alt+] resumes with new/continued solution
     6. Ctrl+Shift+K kills everything
     """
     
@@ -211,7 +211,7 @@ class PhantomKey:
         """Handler for mouse click: Pause for manual typing."""
         self.ghost_hand.pause()
         print("🖱 Mouse click detected - Ghost Hand paused")
-        print("   Type manually, then press Alt+D to resume with AI")
+        print("   Type manually, then press Ctrl+Alt+] to resume with AI")
     
     def _on_kill(self) -> None:
         """Handler for Ctrl+Shift+K: Kill switch."""

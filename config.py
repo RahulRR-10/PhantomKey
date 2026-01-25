@@ -57,9 +57,11 @@ MOD_SHIFT = 0x0004
 MOD_NOREPEAT = 0x4000              # Prevents repeat when held
 
 # Virtual Key Codes for Hotkeys
-VK_C = 0x43                        # 'C' key
-VK_D = 0x44                        # 'D' key
+VK_C = 0x43                        # 'C' key (legacy)
+VK_D = 0x44                        # 'D' key (legacy)
 VK_K = 0x4B                        # 'K' key
+VK_OEM_4 = 0xDB                    # '[' key (for Ctrl+Alt+[ capture)
+VK_OEM_6 = 0xDD                    # ']' key (for Ctrl+Alt+] deploy)
 
 # ============================================================
 # Win32 Mouse Hook Constants
