@@ -129,22 +129,50 @@ class PhantomKey:
             print(f"⚠ Capture error: {e}")
     
     def _on_deploy(self) -> None:
-        """Handler for Alt+D: Deploy AI solution."""
+        """
+        Handler for Alt+D: Deploy AI solution with context-aware logic.
+        
+        CASE A (Resume Only): If evidence stack is EMPTY:
+            - User has NOT requested a new solution (didn't press Alt+C)
+            - Simply resume GhostHand to continue typing existing solution
+            
+        CASE B (Regenerate): If evidence stack HAS ITEMS:
+            - User manually added new context (pressed Alt+C) while paused
+            - Pause hand, grab evidence, call AI, load NEW solution, resume
+        """
+        # Check if evidence stack has new screenshots
+        has_new_evidence = self.perception.has_evidence()
+        
+        # CASE A: No new evidence - just resume typing existing solution
+        if not has_new_evidence:
+            print("▶ Alt+D: Resuming existing solution (no new evidence)")
+            self.ghost_hand.resume()
+            print("▶ Ghost Hand resumed")
+            return
+        
+        # CASE B: New evidence exists - regenerate solution with AI
+        print("🔄 Alt+D: New evidence detected - regenerating solution...")
+        
         try:
             # 1. Pause GhostHand during AI processing
             self.ghost_hand.pause()
             print("⏸ Ghost Hand paused for deployment")
             
-            # 2. Get evidence images
-            images = self.perception.deploy_evidence()
+            # 2. Reset the eraser state - we're getting a FRESH solution
+            # This prevents the SmartEraser from trying to diff against old code
+            self.ghost_hand.eraser.reset()
+            self.ghost_hand.buffer.clear()
+            
+            # 3. Get evidence images (flushes the stack)
+            images = self.perception.deploy_evidence(capture_on_deploy=False)
             print(f"📷 Deploying with {len(images)} screenshot(s)")
             
-            # 3. Get current ghost state (what's been typed)
+            # 4. Get current ghost state (what's been typed) - for logging only now
             ghost_state = self.ghost_hand.eraser.current_code
             if ghost_state:
                 print(f"📝 Current code context: {len(ghost_state)} chars")
             
-            # 4. Process with AI
+            # 5. Process with AI
             print("🤖 Sending to Azure OpenAI...")
             start_time = time.time()
             
@@ -157,7 +185,7 @@ class PhantomKey:
             elapsed = time.time() - start_time
             print(f"⏱ AI response received in {elapsed:.1f}s")
             
-            # 5. Load solution if we got code
+            # 6. Load solution if we got code
             if code and code.strip():
                 self.ghost_hand.load_solution(code)
                 
@@ -175,7 +203,7 @@ class PhantomKey:
                 traceback.print_exc()
         
         finally:
-            # 6. Resume GhostHand
+            # 7. Resume GhostHand
             self.ghost_hand.resume()
             print("▶ Ghost Hand resumed")
     

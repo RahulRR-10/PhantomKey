@@ -307,20 +307,44 @@ class IntegratedControlProtocol(ControlProtocol):
             print("⚠ No perception module configured")
     
     def _integrated_deploy(self) -> None:
-        """Integrated Alt+D handler."""
+        """
+        Integrated Alt+D handler with context-aware logic.
+        
+        CASE A (Resume Only): If evidence stack is EMPTY:
+            - User has NOT requested a new solution (didn't press Alt+S/Alt+C)
+            - Simply resume GhostHand to continue typing existing solution
+            
+        CASE B (Regenerate): If evidence stack HAS ITEMS:
+            - User manually added new context (pressed Alt+C) while paused
+            - Pause hand, grab evidence, call AI, load NEW solution, resume
+        """
+        # Check if evidence stack is empty to determine action
+        has_new_evidence = (
+            self.perception is not None and 
+            hasattr(self.perception, 'has_evidence') and 
+            self.perception.has_evidence()
+        )
+        
+        # CASE A: No new evidence - just resume typing existing solution
+        if not has_new_evidence:
+            print("▶ Alt+D: Resuming existing solution (no new evidence)")
+            if self.ghost_hand is not None and hasattr(self.ghost_hand, 'resume'):
+                self.ghost_hand.resume()
+                print("▶ GhostHand resumed")
+            return
+        
+        # CASE B: New evidence exists - regenerate solution with AI
+        print("🔄 Alt+D: New evidence detected - regenerating solution...")
+        
         # Pause GhostHand during AI processing
         if self.ghost_hand is not None and hasattr(self.ghost_hand, 'pause'):
             self.ghost_hand.pause()
             print("⏸ GhostHand paused for deployment")
         
         try:
-            # Get evidence images
-            if self.perception is not None:
-                images = self.perception.deploy_evidence()
-                print(f"📷 Deploying with {len(images)} screenshot(s)")
-            else:
-                images = []
-                print("⚠ No perception module - deploying without images")
+            # Get evidence images (this flushes the stack)
+            images = self.perception.deploy_evidence(capture_on_deploy=False)
+            print(f"📷 Deploying with {len(images)} screenshot(s)")
             
             # Process with AI
             if self.brain is not None:
