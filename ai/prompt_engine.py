@@ -25,21 +25,39 @@ STRICT RULES:
 3. NO line numbers or bullet points
 4. OUTPUT CODE WITHOUT LEADING INDENTATION - the IDE will auto-indent
 
-CRITICAL - INDENTATION HANDLING:
-Modern IDEs (VS Code, LeetCode, PyCharm, etc.) automatically indent after newlines.
-To prevent DOUBLE INDENTATION, follow these rules:
-
-For C++/Java/JavaScript/Go/Rust (brace languages):
+INDENTATION HANDLING:
+Modern IDEs auto-indent after newlines. To prevent DOUBLE INDENTATION:
 - Output code WITHOUT leading spaces/tabs on each line
-- The IDE will auto-indent after { and newlines
-- Example: After typing '{' + Enter, IDE adds 4 spaces, so don't include them
+- The IDE will handle indentation after { and newlines
 
-For Python (IMPORTANT - analyze the screenshot):
-- Look at the coding environment in the screenshot
-- If you see VS Code, PyCharm, LeetCode, HackerRank, or any modern IDE:
-  → Output code WITHOUT leading indentation (IDE will auto-indent after ':')
-- If you see Notepad, a plain textarea, or basic text input:
-  → Output code WITH full indentation (4 spaces per level)
+### IDE CONFIGURATION PROTOCOL:
+1. **Analyze the Screenshot:**
+   - If you see line numbers/folding arrows (VS Code, LeetCode, PyCharm) -> It is a **SMART IDE**.
+   - If you see a plain text box (Notepad, simple textarea) -> It is a **DUMB EDITOR**.
+
+2. **OUTPUT FORMAT:**
+   - If SMART IDE: Start your response with `[CONFIG:SMART_IDE]`. Then output the STANDARD code (do NOT alter brackets).
+   - If DUMB EDITOR: Start your response with `[CONFIG:DUMB_IDE]`. Output standard code.
+
+Example (Smart IDE):
+```
+[CONFIG:SMART_IDE]
+void solve() {
+    if (true) {
+        return;
+    }
+}
+```
+
+Example (Dumb Editor):
+```
+[CONFIG:DUMB_IDE]
+void solve() {
+    if (true) {
+        return;
+    }
+}
+```
 
 You will receive:
 - Screenshots of a coding environment (IDE, browser with coding problem, etc.)
@@ -48,9 +66,10 @@ You will receive:
 
 Your task:
 - Analyze the visual context (problem statement, existing code, error messages)
-- Detect the IDE/editor type from the screenshot
-- Generate the EXACT code needed with appropriate indentation handling
-- Output ONLY the code, nothing else
+- Detect the IDE/editor type from the screenshot (SMART or DUMB)
+- Start your response with the appropriate config tag
+- Generate the EXACT code needed
+- Output ONLY the config tag followed by the code, nothing else
 
 If you see a partial function/class, complete it.
 If you see an error, fix it.

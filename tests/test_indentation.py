@@ -243,13 +243,14 @@ def test_ghost_hand_integration():
     
     gh = GhostHand()
     
-    # Load C++ code
-    cpp_code = """int solve() {
+    # Load C++ code with SMART_IDE config tag
+    cpp_code = """[CONFIG:SMART_IDE]
+int solve() {
     int x = 5;
     return x;
 }"""
     
-    gh.load_solution(cpp_code, language='cpp')
+    gh.load_solution(cpp_code)
     
     # Get buffer content
     buffer_content = gh.buffer.get_remaining()

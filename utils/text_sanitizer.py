@@ -23,6 +23,7 @@ def sanitize_code(raw_output: str) -> str:
     """
     Cleans raw LLM output into executable code.
     Removes Markdown, line numbers, and handles IDE auto-complete conflicts.
+    Preserves navigation markers (\\x1D) for Smart Closure Protocol.
     
     Args:
         raw_output: Raw text from LLM API response
@@ -33,7 +34,10 @@ def sanitize_code(raw_output: str) -> str:
     if not raw_output:
         return ""
     
-    code = raw_output
+    # Preserve navigation markers by temporarily replacing them
+    NAVIGATION_MARKER = '\x1D'
+    TEMP_MARKER = '<<<NAV_MARKER>>>'
+    code = raw_output.replace(NAVIGATION_MARKER, TEMP_MARKER)
     
     # 1. Remove Markdown code fences (e.g., ```python, ```cpp, ```)
     # Handle fences with language identifiers
@@ -58,6 +62,9 @@ def sanitize_code(raw_output: str) -> str:
     
     # 6. Trim leading/trailing whitespace
     code = code.strip()
+    
+    # Restore navigation markers
+    code = code.replace(TEMP_MARKER, NAVIGATION_MARKER)
     
     return code
 
@@ -259,6 +266,7 @@ def flatten_indentation(code: str) -> str:
     """
     Flatten code by removing all leading whitespace from every line.
     Preserves newlines so code structure stays vertical.
+    Preserves navigation markers (\\x1D) for Smart Closure Protocol.
     
     Used for brace-based languages (C++, Java, JS, etc.) where
     IDE auto-indent will handle cursor positioning.
@@ -272,6 +280,11 @@ def flatten_indentation(code: str) -> str:
     if not code:
         return ""
     
+    # Preserve navigation markers by temporarily replacing them
+    NAVIGATION_MARKER = '\x1D'
+    TEMP_MARKER = '<<<NAV_MARKER>>>'
+    code = code.replace(NAVIGATION_MARKER, TEMP_MARKER)
+    
     lines = code.split('\n')
     flattened_lines = []
     
@@ -280,7 +293,12 @@ def flatten_indentation(code: str) -> str:
         stripped = line.lstrip()
         flattened_lines.append(stripped)
     
-    return '\n'.join(flattened_lines)
+    result = '\n'.join(flattened_lines)
+    
+    # Restore navigation markers
+    result = result.replace(TEMP_MARKER, NAVIGATION_MARKER)
+    
+    return result
 
 
 def sanitize_for_ide(
@@ -405,3 +423,158 @@ def parse_ide_hint(llm_response: str) -> Tuple[str, bool]:
             break
     
     return code.strip(), is_smart_ide
+
+
+# ============================================================
+# Smart Closure Protocol - Brace to Navigation Conversion
+# ============================================================
+
+def convert_braces_to_navigation(code: str, smart_ide: bool = True) -> str:
+    """
+    Convert closing braces to navigation markers for Smart IDEs.
+    
+    In Smart IDEs (VS Code, LeetCode, PyCharm, etc.), typing `{` auto-generates `}`.
+    If we also type `}`, we get `}}` (syntax error).
+    
+    This function:
+    1. Tracks brace depth as it processes the code
+    2. Replaces each `}` that closes an auto-generated brace with `[ACTION:STEP_OVER]`
+    3. Handles `};` (class/struct endings) correctly
+    
+    The key insight: Every `{` we type causes the IDE to auto-generate a `}`.
+    So every `}` in our code should be replaced with a navigation action.
+    
+    Args:
+        code: Code string (may or may not have [ACTION:STEP_OVER] tokens already)
+        smart_ide: If True, convert braces. If False, return code unchanged.
+        
+    Returns:
+        Code with `}` replaced by `[ACTION:STEP_OVER]` for Smart IDEs
+    """
+    if not smart_ide:
+        return code
+    
+    # If the code already has [ACTION:STEP_OVER] tokens, the AI followed instructions
+    # In that case, we don't need to convert anything
+    if '[ACTION:STEP_OVER]' in code:
+        return code
+    
+    STEP_OVER_TOKEN = '[ACTION:STEP_OVER]'
+    result = []
+    i = 0
+    
+    # Track if we're inside a string or character literal
+    in_string = False
+    in_char = False
+    string_char = None
+    escape_next = False
+    
+    # Track if we're inside a comment
+    in_line_comment = False
+    in_block_comment = False
+    
+    while i < len(code):
+        char = code[i]
+        
+        # Handle escape sequences
+        if escape_next:
+            result.append(char)
+            escape_next = False
+            i += 1
+            continue
+        
+        if char == '\\' and (in_string or in_char):
+            result.append(char)
+            escape_next = True
+            i += 1
+            continue
+        
+        # Handle newlines (reset line comment)
+        if char == '\n':
+            in_line_comment = False
+            result.append(char)
+            i += 1
+            continue
+        
+        # Skip processing if in comment
+        if in_line_comment:
+            result.append(char)
+            i += 1
+            continue
+        
+        if in_block_comment:
+            result.append(char)
+            # Check for end of block comment
+            if char == '*' and i + 1 < len(code) and code[i + 1] == '/':
+                result.append('/')
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+        
+        # Check for start of comments
+        if char == '/' and i + 1 < len(code):
+            next_char = code[i + 1]
+            if next_char == '/' and not in_string and not in_char:
+                in_line_comment = True
+                result.append(char)
+                i += 1
+                continue
+            elif next_char == '*' and not in_string and not in_char:
+                in_block_comment = True
+                result.append(char)
+                i += 1
+                continue
+        
+        # Handle string literals
+        if char == '"' and not in_char:
+            if in_string and string_char == '"':
+                in_string = False
+                string_char = None
+            elif not in_string:
+                in_string = True
+                string_char = '"'
+            result.append(char)
+            i += 1
+            continue
+        
+        # Handle character literals
+        if char == "'" and not in_string:
+            if in_char:
+                in_char = False
+            else:
+                in_char = True
+            result.append(char)
+            i += 1
+            continue
+        
+        # Skip braces inside strings/chars
+        if in_string or in_char:
+            result.append(char)
+            i += 1
+            continue
+        
+        # Handle opening brace - keep as is (IDE will auto-generate closing)
+        if char == '{':
+            result.append(char)
+            i += 1
+            continue
+        
+        # Handle closing brace - convert to navigation
+        if char == '}':
+            # Check if followed by semicolon (class/struct ending)
+            if i + 1 < len(code) and code[i + 1] == ';':
+                result.append(STEP_OVER_TOKEN + ';')
+                i += 2  # Skip both } and ;
+                continue
+            else:
+                result.append(STEP_OVER_TOKEN)
+                i += 1
+                continue
+        
+        # All other characters - keep as is
+        result.append(char)
+        i += 1
+    
+    return ''.join(result)

@@ -32,10 +32,12 @@ from config import (
     VK_CONTROL,
     VK_SHIFT,
     VK_MENU,
+    VK_RETURN,
+    VK_TAB,
+    VK_DOWN,
     EXTRA_INFO_FLAG,
 )
 from utils.input_injector import send_unicode_char, send_backspace, send_virtual_key
-from utils.text_sanitizer import sanitize_for_ide, detect_language
 
 # ============================================================
 # Win32 Low-Level Keyboard Hook Structures
@@ -364,14 +366,28 @@ class GhostHand:
         next_char = self.buffer.pop_char()
 
         if next_char is not None:
+            # ============================================================
+            # SMART NAVIGATION EXECUTION
+            # ============================================================
+            # \x1D (Group Separator) signals: We hit a marker that replaced a '}'
+            # ACTION: Press Down Arrow (skip auto-brace) then Enter (new line)
+            if next_char == '\x1D':
+                # 1. Press DOWN to skip the auto-generated brace
+                send_virtual_key(VK_DOWN)
+                time.sleep(0.02)
+                
+                # 2. Press ENTER to ensure we are on a fresh line for the next block
+                send_virtual_key(VK_RETURN)
+                
+                # Suppress original keystroke
+                return 1
+            
             # Handle special characters
             if next_char == '\n':
                 # Send Enter key for newlines
-                from config import VK_RETURN
                 send_virtual_key(VK_RETURN)
             elif next_char == '\t':
                 # Send Tab key for tabs (shouldn't happen after normalization)
-                from config import VK_TAB
                 send_virtual_key(VK_TAB)
             elif next_char == '\r':
                 # Skip carriage returns
@@ -493,60 +509,61 @@ class GhostHand:
         with self.state_lock:
             return self.paused
 
-    def load_solution(self, code: str, language: str = None, smart_ide: bool = True) -> None:
+    def load_solution(self, code: str) -> None:
         """
-        Load a new solution with Smart Eraser logic and IDE-aware indentation.
+        Loads solution with Deterministic Bracket Replacement.
         
-        This method:
-        1. Applies IDE-aware indentation sanitization (fixes double-indent bug)
-        2. Normalizes tabs to 4 spaces
-        3. Calculates difference between old typed code and new code
-        4. Auto-injects backspaces to clean up the divergent suffix
-        5. Loads ONLY the new suffix into buffer for Elastic typing
+        NEW APPROACH (Global Replacement Strategy):
+        - The AI now just tells us if it's a Smart IDE via [CONFIG:SMART_IDE] tag
+        - Python deterministically replaces ALL closing braces `}` with `\\x1D` marker
+        - This guarantees 100% coverage for nested functions, loops, classes, etc.
         
-        DOUBLE INDENTATION FIX:
-        Modern IDEs auto-indent after newlines (e.g., after '{' or ':').
-        LLM output also includes indentation. Combined = double indentation.
-        
-        Solution:
-        - For brace languages (C++, Java, JS): Flatten code (strip leading whitespace)
-        - For Python with Smart IDE: Flatten code (IDE handles indentation)
-        - For Python with Dumb Editor: Keep full indentation
+        The AI is good at writing code - we let it do that.
+        Python is good at regex/string replacement - we let it handle bracket conversion.
         
         Args:
-            code: Raw code from LLM
-            language: Programming language (auto-detected if None)
-            smart_ide: True if IDE handles auto-indentation (VS Code, PyCharm, etc.)
+            code: Raw code from LLM (may contain [CONFIG:SMART_IDE] or [CONFIG:DUMB_IDE] tag)
         """
-        # 1. Apply IDE-aware indentation sanitization
-        # This fixes the double-indentation bug for brace languages
-        # and handles Python appropriately based on IDE type
-        clean_code = sanitize_for_ide(
-            code=code,
-            language=language,
-            smart_ide=smart_ide,
-            flatten_braces=True  # Always flatten brace languages
-        )
+        # 1. Clean up Markdown code fences
+        clean_code = code.replace("```cpp", "").replace("```python", "").replace("```java", "")
+        clean_code = clean_code.replace("```javascript", "").replace("```c", "").replace("```", "").strip()
         
-        # 2. Normalize tabs to spaces (in case any remain)
+        # 2. Detect Smart Mode from AI config tag
+        is_smart_mode = False
+        if "[CONFIG:SMART_IDE]" in clean_code:
+            is_smart_mode = True
+            clean_code = clean_code.replace("[CONFIG:SMART_IDE]", "").strip()
+        elif "[CONFIG:DUMB_IDE]" in clean_code:
+            clean_code = clean_code.replace("[CONFIG:DUMB_IDE]", "").strip()
+        
+        # 3. Normalize Indentation (Tabs -> 4 Spaces)
         clean_code = clean_code.replace("\t", "    ")
         
-        # 3. Smart Eraser Calculation
+        # 4. APPLY THE GLOBAL FIX (The "Foolproof" Logic)
+        # Instead of trusting the AI, WE strictly replace every closing brace.
+        # \x1D is our internal signal for "Down Arrow + Enter"
+        # This applies to brace-based languages (C++, Java, JS, etc.)
+        if is_smart_mode:
+            # Replace every '}' with '\x1D' to step over the IDE's auto-brace
+            # NOTE: We purposely leave the opening '{' alone because the IDE handles that
+            clean_code = clean_code.replace("}", "\x1D")
+        
+        # 5. Smart Eraser Calculation
         # Calculate how many backspaces needed to align old vs new
         backspaces, new_suffix = self.eraser.calculate_diff(clean_code)
         
-        # 4. Perform the Deletion (Automatic)
+        # 6. Perform the Deletion (Automatic)
         # We do this immediately so the user starts with a clean slate
-        # This is safe because holding backspace is natural behavior
         if backspaces > 0:
             send_backspace(backspaces)
         
-        # 5. Load ONLY the new untyped suffix into the buffer
+        # 7. Load ONLY the new untyped suffix into the buffer
         # The user will type this part manually (Elastic Substitution)
         self.buffer.load(new_suffix)
         
-        # 6. Sync the Eraser's internal state to the common prefix
+        # 8. Sync the Eraser's internal state to the common prefix
         # This ensures the eraser knows where we are starting from
         # for any subsequent load_solution calls (hot-swap scenarios)
         common_prefix_len = len(clean_code) - len(new_suffix)
         self.eraser.current_code = clean_code[:common_prefix_len]
+
