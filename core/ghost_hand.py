@@ -518,17 +518,29 @@ class GhostHand:
         - Python deterministically replaces ALL closing braces `}` with `\\x1D` marker
         - This guarantees 100% coverage for nested functions, loops, classes, etc.
         
-        The AI is good at writing code - we let it do that.
-        Python is good at regex/string replacement - we let it handle bracket conversion.
+        STAIRCASE FIX:
+        - For non-Python languages, we FLATTEN all leading whitespace
+        - The IDE handles indentation naturally after { and newlines
+        - This prevents double-indentation (AI spaces + IDE auto-indent)
         
         Args:
             code: Raw code from LLM (may contain [CONFIG:SMART_IDE] or [CONFIG:DUMB_IDE] tag)
         """
-        # 1. Clean up Markdown code fences
+        import re
+        
+        # 1. Detect Language from Markdown fence (e.g., ```cpp, ```python)
+        is_python = False
+        lang_match = re.search(r'```(\w+)', code)
+        if lang_match:
+            lang = lang_match.group(1).lower()
+            if lang in ['python', 'py']:
+                is_python = True
+        
+        # 2. Clean up Markdown code fences
         clean_code = code.replace("```cpp", "").replace("```python", "").replace("```java", "")
         clean_code = clean_code.replace("```javascript", "").replace("```c", "").replace("```", "").strip()
         
-        # 2. Detect Smart Mode from AI config tag
+        # 3. Detect Smart Mode from AI config tag
         is_smart_mode = False
         if "[CONFIG:SMART_IDE]" in clean_code:
             is_smart_mode = True
@@ -536,10 +548,19 @@ class GhostHand:
         elif "[CONFIG:DUMB_IDE]" in clean_code:
             clean_code = clean_code.replace("[CONFIG:DUMB_IDE]", "").strip()
         
-        # 3. Normalize Indentation (Tabs -> 4 Spaces)
+        # 4. Normalize Tabs -> 4 Spaces (before flattening)
         clean_code = clean_code.replace("\t", "    ")
         
-        # 4. APPLY THE GLOBAL FIX (The "Foolproof" Logic)
+        # 5. AGGRESSIVE FLATTENING (Fixes the Staircase Bug)
+        # For non-Python languages, strip ALL leading whitespace from every line
+        # The IDE will handle indentation hierarchy naturally after { and newlines
+        # Python MUST keep its indentation (it's semantic)
+        if not is_python:
+            # (?m) = Multiline mode (^ matches start of each line)
+            # ^\s+ = One or more whitespace chars at start of line
+            clean_code = re.sub(r'(?m)^\s+', '', clean_code)
+        
+        # 6. APPLY THE GLOBAL BRACE FIX (The "Foolproof" Logic)
         # Instead of trusting the AI, WE strictly replace every closing brace.
         # \x1D is our internal signal for "Down Arrow + Enter"
         # This applies to brace-based languages (C++, Java, JS, etc.)
@@ -548,20 +569,20 @@ class GhostHand:
             # NOTE: We purposely leave the opening '{' alone because the IDE handles that
             clean_code = clean_code.replace("}", "\x1D")
         
-        # 5. Smart Eraser Calculation
+        # 7. Smart Eraser Calculation
         # Calculate how many backspaces needed to align old vs new
         backspaces, new_suffix = self.eraser.calculate_diff(clean_code)
         
-        # 6. Perform the Deletion (Automatic)
+        # 8. Perform the Deletion (Automatic)
         # We do this immediately so the user starts with a clean slate
         if backspaces > 0:
             send_backspace(backspaces)
         
-        # 7. Load ONLY the new untyped suffix into the buffer
+        # 9. Load ONLY the new untyped suffix into the buffer
         # The user will type this part manually (Elastic Substitution)
         self.buffer.load(new_suffix)
         
-        # 8. Sync the Eraser's internal state to the common prefix
+        # 10. Sync the Eraser's internal state to the common prefix
         # This ensures the eraser knows where we are starting from
         # for any subsequent load_solution calls (hot-swap scenarios)
         common_prefix_len = len(clean_code) - len(new_suffix)
