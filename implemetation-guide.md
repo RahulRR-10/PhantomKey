@@ -12,7 +12,7 @@
 **Solution:** This guide uses **100% native Win32 APIs** via `ctypes`:
 - `WH_KEYBOARD_LL` for keystroke interception
 - `WH_MOUSE_LL` for mouse click detection (touch interrupt)
-- `RegisterHotKey` for global hotkeys (Alt+C, Alt+D, Ctrl+Shift+K)
+- `RegisterHotKey` for global hotkeys (Ctrl+Alt+[, Ctrl+Alt+], Ctrl+Shift+K)
 - `SendInput` with `KEYEVENTF_UNICODE` for character injection
 
 **Benefits:**
@@ -1358,12 +1358,12 @@ if __name__ == "__main__":
            self.evidence = EvidenceStack()
 
        def add_evidence(self):
-           # Alt+C handler: capture and push
+           # Ctrl+Alt+[ handler: capture and push
            img = self.capture.capture_to_base64()
            self.evidence.push(img)
 
        def deploy_evidence(self) -> list[str]:
-           # Alt+D handler
+           # Ctrl+Alt+] handler
            if self.evidence.is_empty():
                # Auto-capture current screen
                return [self.capture.capture_to_base64()]
@@ -1700,7 +1700,7 @@ def test_context_fusion():
 
 **Goal:** Implement the trigger system (hotkeys + mouse monitoring) using pure Win32 APIs. This gives you the ability to actually USE your Phases 1-4 work.
 
-**Why This First:** You need Alt+D to trigger your AI pipeline. Without this, you can't test anything interactively.
+**Why This First:** You need Ctrl+Alt+] to trigger your AI pipeline. Without this, you can't test anything interactively.
 
 ---
 
@@ -1765,8 +1765,8 @@ class HotkeyManager:
     """
     
     # Hotkey IDs (arbitrary, just need to be unique)
-    HOTKEY_ADD_EVIDENCE = 1      # Alt+C
-    HOTKEY_DEPLOY = 2            # Alt+D
+    HOTKEY_ADD_EVIDENCE = 1      # Ctrl+Alt+[
+    HOTKEY_DEPLOY = 2            # Ctrl+Alt+]
     HOTKEY_KILL = 3              # Ctrl+Shift+K
     
     def __init__(self):
@@ -2020,7 +2020,7 @@ class TouchInterrupt:
             self.hook_handle = None
     
     def reset(self):
-        """Reset interrupt state (called after Alt+D resumes)."""
+        """Reset interrupt state (called after Ctrl+Alt+] resumes)."""
         self.interrupted = False
     
     def stop(self):
@@ -2060,7 +2060,7 @@ class ControlProtocol:
     Orchestrates hotkeys, touch interrupts, and the main deploy pipeline.
     
     Pure Win32 implementation:
-    - RegisterHotKey for Alt+C, Alt+D, Ctrl+Shift+K
+    - RegisterHotKey for Ctrl+Alt+[, Ctrl+Alt+], Ctrl+Shift+K
     - WH_MOUSE_LL for touch interrupt detection
     """
     
@@ -2088,7 +2088,7 @@ class ControlProtocol:
     
     def setup(self):
         """Register all hotkeys with Win32 RegisterHotKey API."""
-        # Alt+C: Add evidence (screenshot)
+        # Ctrl+Alt+[: Add evidence (screenshot)
         self.hotkey_manager.register(
             HotkeyManager.HOTKEY_ADD_EVIDENCE,
             MOD_ALT,
@@ -2096,7 +2096,7 @@ class ControlProtocol:
             self._on_add_evidence
         )
         
-        # Alt+D: Deploy (trigger AI pipeline)
+        # Ctrl+Alt+]: Deploy (trigger AI pipeline)
         self.hotkey_manager.register(
             HotkeyManager.HOTKEY_DEPLOY,
             MOD_ALT,
@@ -2117,8 +2117,8 @@ class ControlProtocol:
         self.hotkey_manager.start()
         self.touch_interrupt.start()
         print("✓ Control Protocol active")
-        print("  Alt+C: Capture screenshot")
-        print("  Alt+D: Deploy AI solution")
+        print("  Ctrl+Alt+[: Capture screenshot")
+        print("  Ctrl+Alt+]: Deploy AI solution")
         print("  Mouse Click: Pause")
         print("  Ctrl+Shift+K: Kill")
     
@@ -2128,14 +2128,14 @@ class ControlProtocol:
         self.touch_interrupt.stop()
     
     def _on_add_evidence(self):
-        """Alt+C handler: Capture and stack screenshot."""
+        """Ctrl+Alt+[ handler: Capture and stack screenshot."""
         print("📸 Capturing screenshot...")
         self.perception.add_evidence()
         print(f"✓ Screenshot added (stack size: {len(self.perception.evidence.stack)})")
     
     def _on_deploy(self):
         """
-        Alt+D handler: Main deployment pipeline.
+        Ctrl+Alt+] handler: Main deployment pipeline.
         
         Flow:
         1. Pause ghost hand (stop substitution)
@@ -2322,13 +2322,13 @@ def test_hotkey_manual():
     
     Instructions:
     1. Run this test
-    2. Press Alt+C within 5 seconds
+    2. Press Ctrl+Alt+[ within 5 seconds
     3. Should see "Hotkey triggered!" message
     """
     print("\n" + "="*50)
     print("MANUAL TEST: Hotkey Detection")
     print("="*50)
-    print("Press Alt+C within 5 seconds...")
+    print("Press Ctrl+Alt+[ within 5 seconds...")
     print("="*50 + "\n")
     
     triggered = []
@@ -2348,7 +2348,7 @@ def test_hotkey_manual():
     if len(triggered) > 0:
         print("✓ PASS: Hotkey was detected")
     else:
-        print("⚠ FAIL: No hotkey detected (did you press Alt+C?)")
+        print("⚠ FAIL: No hotkey detected (did you press Ctrl+Alt+[?)")
 
 def test_mouse_click_manual():
     """
@@ -2423,7 +2423,7 @@ python tests/test_control_protocol.py mouse
 **Validation Criteria:**
 
 - [ ] HotkeyManager starts/stops cleanly
-- [ ] RegisterHotKey successfully registers Alt+C, Alt+D, Ctrl+Shift+K
+- [ ] RegisterHotKey successfully registers Ctrl+Alt+[, Ctrl+Alt+], Ctrl+Shift+K
 - [ ] WM_HOTKEY messages received when hotkeys pressed
 - [ ] Callbacks execute correctly
 - [ ] TouchInterrupt starts/stops cleanly
@@ -2440,10 +2440,10 @@ python tests/test_control_protocol.py mouse
 
 **What You'll Test:**
 
-1. Alt+C → capture screenshots ✓
-2. Alt+D → send to AI → get code → elastic typing ✓
+1. Ctrl+Alt+[ → capture screenshots ✓
+2. Ctrl+Alt+] → send to AI → get code → elastic typing ✓
 3. Mouse click → pause ✓
-4. Alt+D → resume ✓
+4. Ctrl+Alt+] → resume ✓
 5. Smart Eraser → corrections ✓
 
 ---
@@ -2634,8 +2634,8 @@ class PhantomKey:
         print("✓ PhantomKey is now ACTIVE")
         print("="*50)
         print("Controls:")
-        print("  Alt+C       → Capture screenshot (stack)")
-        print("  Alt+D       → Deploy AI solution")
+        print("  Ctrl+Alt+[       → Capture screenshot (stack)")
+        print("  Ctrl+Alt+]       → Deploy AI solution")
         print("  Mouse Click → Pause (manual typing)")
         print("  Ctrl+Shift+K → Kill switch")
         print("="*50 + "\n")
@@ -2722,7 +2722,7 @@ Create `tests/test_integration.py`:
 Integration tests for PhantomKey MVP.
 
 These tests verify the complete end-to-end flow:
-Alt+C → Alt+D → AI → Code → Elastic Typing
+Ctrl+Alt+[ → Ctrl+Alt+] → AI → Code → Elastic Typing
 """
 
 import time
@@ -2776,22 +2776,22 @@ def test_phase_1_4_integration():
 
 def test_full_pipeline_manual():
     """
-    MANUAL TEST: Full Alt+D pipeline.
+    MANUAL TEST: Full Ctrl+Alt+] pipeline.
     
     Instructions:
     1. Run: python main.py
     2. Open a code editor (VS Code, Notepad++)
     3. Write a comment: "# TODO: write fibonacci function"
-    4. Press Alt+C (captures the screen)
-    5. Press Alt+D (triggers AI)
+    4. Press Ctrl+Alt+[ (captures the screen)
+    5. Press Ctrl+Alt+] (triggers AI)
     6. Wait for AI response (2-5 seconds)
     7. Start typing random keys
     8. Verify: Your random keys become the AI's code
     9. Press Ctrl+Shift+K to exit
     
     Expected Behavior:
-    - Alt+C: Console shows "📸 Capturing screenshot..."
-    - Alt+D: Console shows "🚀 DEPLOYING..."
+    - Ctrl+Alt+[: Console shows "📸 Capturing screenshot..."
+    - Ctrl+Alt+]: Console shows "🚀 DEPLOYING..."
     - After AI responds: "✓ Solution loaded into buffer"
     - When you type: Characters get substituted with AI code
     - Random keystrokes → AI code appears in editor
@@ -2801,7 +2801,7 @@ def test_full_pipeline_manual():
     print("="*50)
     print("1. Run: python main.py")
     print("2. Follow instructions in terminal")
-    print("3. Test Alt+C, Alt+D, typing flow")
+    print("3. Test Ctrl+Alt+[, Ctrl+Alt+], typing flow")
     print("="*50)
 
 def test_mouse_interrupt_manual():
@@ -2811,18 +2811,18 @@ def test_mouse_interrupt_manual():
     Instructions:
     1. Run: python main.py
     2. Open a code editor
-    3. Press Alt+D (start deployment)
+    3. Press Ctrl+Alt+] (start deployment)
     4. While waiting for AI, click anywhere
     5. Verify: Console shows "🖱 Mouse click detected - pausing"
     6. Type normally (should NOT substitute)
-    7. Press Alt+D again to resume
+    7. Press Ctrl+Alt+] again to resume
     8. Now typing should substitute again
     """
     print("\n" + "="*50)
     print("MANUAL TEST: Mouse Interrupt")
     print("="*50)
     print("1. Run: python main.py")
-    print("2. Press Alt+D")
+    print("2. Press Ctrl+Alt+]")
     print("3. Click mouse while waiting")
     print("4. Verify pause/resume behavior")
     print("="*50)
@@ -2835,7 +2835,7 @@ def test_smart_eraser_manual():
     1. Run: python main.py
     2. Open code editor
     3. Write: "def foo():"
-    4. Press Alt+C, then Alt+D
+    4. Press Ctrl+Alt+[, then Ctrl+Alt+]
     5. Say/type: "change function name to bar"
     6. AI should return: "def bar():"
     7. Smart Eraser should:
@@ -2858,10 +2858,10 @@ def test_smart_eraser_manual():
 
 def test_stress_rapid_alt_d():
     """
-    Stress test: Rapid Alt+D presses should not crash.
+    Stress test: Rapid Ctrl+Alt+] presses should not crash.
     """
     print("\n⚠ This test requires main.py to be running")
-    print("Press Alt+D rapidly 10 times and verify no crash")
+    print("Press Ctrl+Alt+] rapidly 10 times and verify no crash")
 
 if __name__ == "__main__":
     import sys
@@ -2904,16 +2904,16 @@ if __name__ == "__main__":
 - [ ] Ghost Hand hook installs (no error messages)
 - [ ] Hotkeys register successfully (no registration failures)
 
-**Alt+C (Evidence Capture):**
+**Ctrl+Alt+[ (Evidence Capture):**
 
-- [ ] Alt+C captures screenshot silently
+- [ ] Ctrl+Alt+[ captures screenshot silently
 - [ ] Console shows: "📸 Capturing screenshot..."
-- [ ] Stack size increases with each Alt+C
+- [ ] Stack size increases with each Ctrl+Alt+[
 - [ ] No focus loss to active window
 
-**Alt+D (Full Pipeline):**
+**Ctrl+Alt+] (Full Pipeline):**
 
-- [ ] Alt+D pauses Ghost Hand
+- [ ] Ctrl+Alt+] pauses Ghost Hand
 - [ ] Console shows deployment progress
 - [ ] AI API call completes (2-5 seconds)
 - [ ] Code loads into buffer
@@ -2932,7 +2932,7 @@ if __name__ == "__main__":
 - [ ] Click during typing → pauses immediately
 - [ ] Console shows "🖱 Mouse click detected"
 - [ ] Typing after click is normal (no substitution)
-- [ ] Alt+D resumes elastic typing
+- [ ] Ctrl+Alt+] resumes elastic typing
 
 **Smart Eraser:**
 
@@ -2950,11 +2950,11 @@ if __name__ == "__main__":
 
 **Edge Cases:**
 
-- [ ] Alt+D with empty evidence stack → auto-captures current screen
-- [ ] Alt+D while already deploying → ignores duplicate request
+- [ ] Ctrl+Alt+] with empty evidence stack → auto-captures current screen
+- [ ] Ctrl+Alt+] while already deploying → ignores duplicate request
 - [ ] Empty AI response → resumes without loading (no crash)
 - [ ] Very long code (1000+ chars) → works correctly
-- [ ] Rapid Alt+D spam → doesn't crash
+- [ ] Rapid Ctrl+Alt+] spam → doesn't crash
 
 ---
 
@@ -4152,8 +4152,8 @@ def start(self):
     print("✓ PhantomKey is now ACTIVE")
     print("="*50)
     print("Controls:")
-    print("  Alt+C       → Capture screenshot (stack)")
-    print("  Alt+D       → Deploy AI solution")
+    print("  Ctrl+Alt+[       → Capture screenshot (stack)")
+    print("  Ctrl+Alt+]       → Deploy AI solution")
     print("  Mouse Click → Pause (manual typing)")
     print("  Ctrl+Shift+K → Kill switch")
     
@@ -4217,7 +4217,7 @@ Update to include audio context in deployment:
 
 def _on_deploy(self):
     """
-    Alt+D handler: Main deployment pipeline.
+    Ctrl+Alt+] handler: Main deployment pipeline.
     """
     # ... existing code ...
     
@@ -4529,8 +4529,8 @@ def test_full_system_manual():
        a. python main.py --no-audio
        b. Open code editor
        c. Write: "# TODO: binary search function"
-       d. Alt+C (capture)
-       e. Alt+D (deploy)
+       d. Ctrl+Alt+[ (capture)
+       e. Ctrl+Alt+] (deploy)
        f. Type random keys → should become binary search code
     
     2. Audio Hot-Swap Mode
@@ -4543,14 +4543,14 @@ def test_full_system_manual():
     3. Shadow Commander Mode
        a. Mute Zoom/Teams (if in call)
        b. Whisper: "add error handling"
-       c. Alt+D
+       c. Ctrl+Alt+]
        d. New code should include error handling
     
     4. Mouse Interrupt
        a. During typing, click anywhere
        b. Should pause immediately
        c. Type normally (no substitution)
-       d. Alt+D to resume
+       d. Ctrl+Alt+] to resume
     
     5. Kill Switch
        a. Ctrl+Shift+K
@@ -4590,7 +4590,7 @@ Expected latencies for each component:
 |**Hotkey Detection**|< 5ms|RegisterHotKey callback|
 |**Mouse Hook**|< 5ms|WH_MOUSE_LL callback|
 
-**Total Pipeline (Alt+D):**
+**Total Pipeline (Ctrl+Alt+]):**
 
 - **Without Audio**: ~3-6 seconds (mostly API call)
 - **With Audio Hot-Swap**: +500ms (transcription overhead)
@@ -4612,7 +4612,7 @@ Expected latencies for each component:
 
 **Symptoms:**
 
-- Alt+C, Alt+D don't trigger
+- Ctrl+Alt+[, Ctrl+Alt+] don't trigger
 - Console shows "Failed to register hotkey"
 
 **Causes:**
@@ -4829,7 +4829,7 @@ def load_solution(self, code: str):
 
 **Symptoms:**
 
-- Alt+D completes successfully
+- Ctrl+Alt+] completes successfully
 - "Solution loaded into buffer"
 - But typing produces normal characters
 
@@ -4962,7 +4962,7 @@ def _on_kill(self):
     
     - [ ] All unit tests passing
     - [ ] Manual integration tests completed
-    - [ ] Stress tested with rapid Alt+D presses
+    - [ ] Stress tested with rapid Ctrl+Alt+] presses
     - [ ] Long-running stability test (1+ hour)
     - [ ] Memory leak test passed
 - [ ] **Configuration**
@@ -5128,8 +5128,8 @@ AI-powered coding assistant with vision and audio intelligence.
 
 ## Controls
 
-- **Alt+C**: Capture screenshot
-- **Alt+D**: Deploy AI solution
+- **Ctrl+Alt+[**: Capture screenshot
+- **Ctrl+Alt+]**: Deploy AI solution
 - **Mouse Click**: Pause (manual typing)
 - **Ctrl+Shift+K**: Kill switch
 
@@ -5193,7 +5193,7 @@ VK_F2 = 0x71   # F2 key
 # In control_protocol.py
 self.hotkey_manager.register(
     HotkeyManager.HOTKEY_ADD_EVIDENCE,
-    MOD_CONTROL,  # Ctrl+F1 instead of Alt+C
+    MOD_CONTROL,  # Ctrl+F1 instead of Ctrl+Alt+[
     VK_F1,
     self._on_add_evidence
 )
@@ -5439,7 +5439,7 @@ After completing all phases, you have:
 
 ## Next Steps
 
-1. **Complete Phase 5** (Control Protocol) - Get Alt+D working
+1. **Complete Phase 5** (Control Protocol) - Get Ctrl+Alt+] working
 2. **Complete Phase 6** (Integration) - Full MVP ready
 3. **Test thoroughly** - Use manual test scenarios
 4. **Optional:** Add Phase 7 (Stealth)
