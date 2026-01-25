@@ -39,6 +39,8 @@ from config import (
     VK_LEFT,
     VK_RIGHT,
     VK_BACK,
+    VK_HOME,
+    VK_END,
     EXTRA_INFO_FLAG,
 )
 from utils.input_injector import send_unicode_char, send_backspace, send_virtual_key
@@ -392,6 +394,30 @@ class GhostHand:
                 return 1
             
             # ============================================================
+            # LINE NAVIGATION LOGIC (Hoisting Protocol Support)
+            # ============================================================
+            # These enable the AI to navigate to start/end of line
+            # Critical for the "Insert Line Above" macro: [NAV:HOME][NAV:ENTER][NAV:UP]
+            if next_char == '\x02':  # STX - Home (start of line)
+                send_virtual_key(VK_HOME)
+                return 1
+            if next_char == '\x03':  # ETX - End (end of line)
+                send_virtual_key(VK_END)
+                return 1
+            
+            # ============================================================
+            # ACTION: STEP_OVER (Exit & Append Protocol)
+            # ============================================================
+            # \x1E (Record Separator) = [ACTION:STEP_OVER]
+            # Used to exit current function block before defining helpers
+            # Sends DOWN to skip closing brace, then ENTER for clean gap
+            if next_char == '\x1E':
+                send_virtual_key(VK_DOWN)
+                time.sleep(0.05)
+                send_virtual_key(VK_RETURN)  # Create clean gap for new function
+                return 1
+            
+            # ============================================================
             # SMART CLOSURE LOGIC (EXISTING - Preserved)
             # ============================================================
             # \x1D (Group Separator) signals: We hit a marker that replaced a '}'
@@ -631,6 +657,15 @@ class GhostHand:
         processed_code = processed_code.replace("[NAV:RIGHT]", "\x14") # DC4 - Right Arrow
         processed_code = processed_code.replace("[NAV:BS]", "\x08")    # Backspace
         processed_code = processed_code.replace("[NAV:ENTER]", "\n")   # Enter (maps to existing \n handling)
+        
+        # 6.6 LINE NAVIGATION TOKEN PARSING (Hoisting Protocol Support)
+        # These enable the "Insert Line Above" macro for defining helpers outside functions
+        processed_code = processed_code.replace("[NAV:HOME]", "\x02")  # STX - Home (start of line)
+        processed_code = processed_code.replace("[NAV:END]", "\x03")   # ETX - End (end of line)
+        
+        # 6.7 ACTION TOKEN PARSING (Exit & Append Protocol)
+        # [ACTION:STEP_OVER] = Exit current function block (DOWN + ENTER for clean gap)
+        processed_code = processed_code.replace("[ACTION:STEP_OVER]", "\x1E")  # RS - Record Separator
         
         # 7. Smart Eraser Calculation
         # Calculate how many backspaces needed to align old vs new
