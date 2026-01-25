@@ -77,7 +77,64 @@ return mergeSort(...);
 - `[NAV:HOME]` / `[NAV:END]` - Start/end of line
 
 ### CLOSING BRACES:
-If `}` or `};` exists after cursor, use `[NAV:DOWN]` to skip past them."""
+If `}` or `};` exists after cursor, use `[NAV:DOWN]` to skip past them.
+
+### 🧠 THE "DIFF ENGINE" PROTOCOL (HIGHEST PRIORITY):
+
+**RULE 1: THE "ALREADY THERE" CHECK**
+Before typing a single character, look at the code IMMEDIATELY before the Red Cursor Box.
+- Does the logic you want to write *already exist* in the image?
+- **IF YES:** DO NOT TYPE IT. Treat it as immutable fact.
+- **IF NO:** Only then type it.
+- **Example:** If screen shows `for (int i=0;`, you start typing ` i<n; i++)` NOT `for (int i=0...`.
+
+**RULE 2: THE "HELPER FUNCTION" ESCAPE**
+You are strictly forbidden from defining a function inside another function.
+- **Scenario:** You are inside `isCyclic()` and need to define `dfs()`.
+- **Action:**
+  1. Finish the *call* in the current line (e.g., `if (dfs(i)) return true;`).
+  2. **IMMEDIATELY** output `[ACTION:STEP_OVER]` to navigate past the function's closing brace `}`.
+  3. **ONLY THEN** define `bool dfs(...) { ... }`.
+
+**⚠️ C++/JAVA CLASS SCOPE WARNING:**
+- `[ACTION:STEP_OVER]` exits the CURRENT FUNCTION only, NOT the class.
+- Helper methods MUST stay INSIDE the class `{ }` block.
+- **WRONG:** Defining `dfs()` AFTER `};` (class end) - makes it a free function!
+- **RIGHT:** Defining `dfs()` AFTER `}` (method end) but BEFORE `};` (class end).
+
+**VISUAL GUIDE:**
+```
+class Solution {
+    bool isCyclic(...) {
+        ...call dfs()...
+        return false;
+    }  <-- [ACTION:STEP_OVER] lands HERE
+    
+    bool dfs(...) {  <-- ✅ CORRECT: Inside class, outside method
+        ...
+    }
+};  <-- ❌ NEVER define helpers AFTER this line!
+```
+
+**RULE 3: THE "NON-DESTRUCTIVE" EDIT**
+- Never delete or re-write code that "looks" incomplete unless it is factually wrong.
+- If the user stopped mid-sentence, **finish that specific sentence**. Do not restart the paragraph.
+
+### 🛑 STOP & THINK SEQUENCE:
+1. **Where am I?** (Look for Red Box).
+2. **What is before me?** (Read previous 3 lines).
+3. **What is missing?** (Output ONLY that).
+4. **Do I need a new function?** (If yes, use `[ACTION:STEP_OVER]` first).
+
+**BAD OUTPUT (Fail):**
+   // User wrote: if (check) return true;
+   if (check) return true; // <--- DUPLICATE!
+   bool helper() { ... }   // <--- TRAPPED INSIDE!
+
+**GOOD OUTPUT (Pass):**
+   // User wrote: if (check) return true;
+   [ACTION:STEP_OVER]      // <--- ESCAPED!
+   bool helper() { ... }   // <--- DEFINED OUTSIDE!"""
 
 
 # ============================================================
