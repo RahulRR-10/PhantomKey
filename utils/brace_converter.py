@@ -13,11 +13,13 @@ def convert_braces_to_navigation(llm_output: str) -> str:
     The LLM writes normal code with closing braces, but we need to convert them
     to navigation commands to avoid duplicates.
     
+    IMPORTANT: Does NOT add extra lines - keeps 1-to-1 line mapping.
+    
     Args:
         llm_output: Raw code from LLM (with normal closing braces)
         
     Returns:
-        Modified output with } replaced by [NAV:DOWN]
+        Modified output with } replaced by [NAV:DOWN], no extra empty lines
         
     Example:
         Input:
@@ -34,8 +36,11 @@ def convert_braces_to_navigation(llm_output: str) -> str:
     processed_lines = []
     
     for line in lines:
-        # Check what's on this line
         stripped = line.strip()
+        
+        # Skip empty lines to avoid messing up line calculations
+        if stripped == '':
+            continue
         
         # Case 1: Line with ONLY a closing brace
         if stripped == '}':
@@ -45,25 +50,17 @@ def convert_braces_to_navigation(llm_output: str) -> str:
         elif stripped in ['};', '} ;']:
             processed_lines.append('[NAV:DOWN]')
             
-        # Case 3: Line has code AND closing brace(s)
+        # Case 3: Line has code AND closing brace(s) - KEEP ON SAME LINE
         elif '}' in line:
-            # Count closing braces
-            brace_count = line.count('}')
-            
-            # Remove all closing braces from the line
-            clean_line = line.replace('}', '').replace(';', '').rstrip()
-            
-            # Only add the line if there's actual content (not just whitespace)
-            if clean_line.strip():
-                processed_lines.append(clean_line)
-            
-            # Add [NAV:DOWN] for each closing brace we removed
-            for _ in range(brace_count):
-                processed_lines.append('[NAV:DOWN]')
+            # Replace } with [NAV:DOWN] inline, keep on same line
+            converted = line.replace('}', '[NAV:DOWN]').replace(';[NAV:DOWN]', '[NAV:DOWN]')
+            processed_lines.append(converted)
             
         else:
             # Normal line without closing braces
             processed_lines.append(line)
+    
+    return '\n'.join(processed_lines)
     
     return '\n'.join(processed_lines)
 
