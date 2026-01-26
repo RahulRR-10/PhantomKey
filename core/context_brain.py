@@ -17,6 +17,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ai.api_client import AIClient
 from ai.prompt_engine import PromptBuilder
 from utils.text_sanitizer import sanitize_code
+from utils.cursor_extractor import WebIDECursorExtractor
+from utils.structure_parser import CodeStructureParser
+from utils.navigation_calculator import NavigationCalculator
+from utils.brace_converter import convert_braces_to_navigation
 
 
 # ============================================================
@@ -254,17 +258,27 @@ class ContextBrain:
     - API calls to Azure OpenAI
     """
     
-    def __init__(self, ai_client: Optional[AIClient] = None):
+    def __init__(self, ai_client: Optional[AIClient] = None, selenium_driver=None):
         """
         Initialize the Context Brain.
         
         Args:
             ai_client: AIClient instance (creates new one if None)
+            selenium_driver: Selenium WebDriver for cursor extraction (optional)
         """
         self.ai_client = ai_client or AIClient()
         self.prompt_builder = PromptBuilder()
         self.session_memory = SessionMemory()
         self.ghost_state = GhostState()
+        
+        # Web IDE cursor extraction (optional)
+        self.cursor_extractor = WebIDECursorExtractor(selenium_driver)
+        
+        # Code structure parser (Phase 2)
+        self.structure_parser = CodeStructureParser()
+        
+        # Navigation calculator (Phase 3)
+        self.nav_calculator = NavigationCalculator()
         
         # Processing state
         self.is_processing = False
@@ -273,6 +287,184 @@ class ContextBrain:
         # Callbacks
         self.on_code_ready: Optional[Callable[[str], None]] = None
         self.on_error: Optional[Callable[[str], None]] = None
+    
+    def _extract_and_print_analysis(self, code: str) -> str:
+        """
+        Extract [ANALYSIS]...[END ANALYSIS] section from LLM response,
+        print it to terminal for debugging, and remove it from the code.
+        
+        Args:
+            code: Raw LLM response
+            
+        Returns:
+            Code with analysis section removed
+        """
+        import re
+        
+        # Debug: Print first 300 chars of raw response to see what we got
+        print("\n[DEBUG] Raw LLM response preview (first 300 chars):")
+        print(code[:300])
+        print("\n")
+        
+        # Look for [ANALYSIS]...[END ANALYSIS] section
+        pattern = r'\[ANALYSIS\](.*?)\[END ANALYSIS\]'
+        match = re.search(pattern, code, re.DOTALL | re.IGNORECASE)
+        
+        if match:
+            analysis_content = match.group(1).strip()
+            
+            # Print to terminal for debugging
+            print("\n" + "="*60)
+            print("🔍 LLM CURSOR ANALYSIS DEBUG")
+            print("="*60)
+            print(analysis_content)
+            print("="*60 + "\n")
+            
+            # Remove the analysis section from code
+            code = re.sub(pattern, '', code, flags=re.DOTALL | re.IGNORECASE)
+            
+            # Clean up any extra newlines left behind
+            code = re.sub(r'\n{3,}', '\n\n', code)
+        else:
+            print("[DEBUG] No [ANALYSIS] section found in LLM response")
+        
+        return code.strip()
+    
+    def _build_programmatic_analysis(self) -> Optional[str]:
+        """
+        Build programmatic cursor analysis if selenium driver is available.
+        Includes cursor position AND code structure analysis (Phase 1 + 2).
+        
+        Returns:
+            Formatted analysis string or None if extraction unavailable
+        """
+        if not self.cursor_extractor.enabled:
+            return None
+        
+        try:
+            # Phase 1: Extract cursor position from web IDE
+            cursor_data = self.cursor_extractor.get_cursor_position()
+            
+            if not cursor_data:
+                return None
+            
+            # Phase 2: Parse code structure from extracted code
+            full_code = cursor_data.get('fullCode', '')
+            if not full_code:
+                print("[ContextBrain] Warning: No code content from cursor extraction")
+                return None
+            
+            structure = self.structure_parser.parse_file(full_code)
+            
+            # Get scope info for current cursor position
+            scope_info = self.structure_parser.get_scope_at_line(cursor_data['line'], structure)
+            
+            # Phase 3: Calculate navigation plan
+            file_lines = full_code.split('\n')
+            nav_plan = self.nav_calculator.calculate_navigation(
+                cursor_data['line'],
+                structure,
+                file_lines
+            )
+            
+            # Build comprehensive analysis
+            indent_style = structure['indent_style']
+            char_name = 'TAB' if indent_style['char'] == '\t' else 'SPACE'
+            
+            analysis = f"""
+🔍 PROGRAMMATIC CURSOR ANALYSIS (100% ACCURATE - JavaScript Extracted):
+
+**CURSOR POSITION:**
+- Editor Type: {cursor_data.get('editorType', 'unknown')}
+- Cursor is at line: {cursor_data['line']}
+- Cursor is at column: {cursor_data['column']}
+- Line content: "{cursor_data['lineContent']}"
+- Total lines in file: {cursor_data['totalLines']}
+
+**SCOPE ANALYSIS:**
+- Current scope type: {scope_info['type']}"""
+            
+            if scope_info['type'] == 'inside_method':
+                analysis += f"""
+- Inside method: '{scope_info['method_name']}' (lines {scope_info['method_start_line']}-{scope_info['method_end_line']})
+- Inside class: '{scope_info['class_name']}'
+- Method closing brace at line: {scope_info['method_end_line']}
+- Class closing brace at line: {scope_info['class_end_line']}"""
+            elif scope_info['type'] == 'class_level':
+                analysis += f"""
+- At class level (between methods)
+- Class: '{scope_info['class_name']}' (lines {scope_info['class_start_line']}-{scope_info['class_end_line']})"""
+            else:
+                analysis += f"""
+- Global scope (outside all classes)"""
+            
+            analysis += f"""
+
+**CODE STRUCTURE:**
+- Classes found: {len(structure['class_boundaries'])} {[c['name'] for c in structure['class_boundaries']]}
+- Methods found: {len(structure['method_boundaries'])} {[m['name'] for m in structure['method_boundaries']]}
+- Indentation style: {char_name} × {indent_style['size']}
+  ⚠️ CRITICAL: You MUST preserve this exact indentation style
+
+**NAVIGATION PLAN (Phase 3):**
+- Current line: {nav_plan['current_line']}
+- Target insertion line: {nav_plan['target_line']}
+- Navigation needed: {nav_plan['navigation_needed']} steps
+- Commands: {' '.join(nav_plan['navigation_commands']) if nav_plan['navigation_commands'] else 'None (already at target)'}
+- Action: {nav_plan['action']}"""
+
+            if nav_plan.get('safety_checks'):
+                analysis += f"""
+- ⚠️ Safety Checks: {len(nav_plan['safety_checks'])} warning(s)"""
+                for check in nav_plan['safety_checks']:
+                    if 'warning' in check:
+                        analysis += f"""
+  - WARNING: {check['warning']}
+    Risk: {check['risk']}
+    Mitigation: {check['mitigation']}"""
+                    elif 'info' in check:
+                        analysis += f"""
+  - INFO: {check['info']}"""
+
+            analysis += f"""
+
+**INSTRUCTIONS:**
+- Use the cursor line number above (NOT the red box in screenshot)
+- The screenshot is for CODE CONTENT reference only
+- Follow the NAVIGATION PLAN above exactly
+- Target line is AFTER method closing brace (method_end + 1), not AT the brace
+"""
+            
+            # Print to terminal for debugging
+            print("\n" + "="*60)
+            print("🔍 PROGRAMMATIC ANALYSIS (Phase 1+2+3)")
+            print("="*60)
+            print(f"📍 Cursor: Line {cursor_data['line']}, Column {cursor_data['column']}")
+            print(f"📍 Editor: {cursor_data.get('editorType', 'unknown')}")
+            print(f"📍 Content: '{cursor_data['lineContent']}'")
+            print(f"🏗️ Scope: {scope_info['type']}")
+            if scope_info['type'] == 'inside_method':
+                print(f"   → Method: {scope_info['method_name']} (ends at line {scope_info['method_end_line']})")
+            elif scope_info['type'] == 'class_level':
+                print(f"   → Class: {scope_info['class_name']}")
+            print(f"📐 Indent: {char_name} × {indent_style['size']}")
+            print(f"🏛️ Structure: {len(structure['class_boundaries'])} classes, {len(structure['method_boundaries'])} methods")
+            print(f"🧭 Navigation: {nav_plan['navigation_needed']} steps → Line {nav_plan['target_line']}")
+            print(f"⚡ Action: {nav_plan['action']}")
+            if nav_plan.get('safety_checks'):
+                print(f"⚠️  Safety: {len(nav_plan['safety_checks'])} check(s)")
+                for check in nav_plan['safety_checks']:
+                    if 'warning' in check:
+                        print(f"   - {check['warning']}")
+            print("="*60 + "\n")
+            
+            return analysis
+            
+        except Exception as e:
+            print(f"[ContextBrain] Warning: Could not extract cursor programmatically: {e}")
+            import traceback
+            traceback.print_exc()
+            return None
     
     def process_evidence(
         self,
@@ -300,6 +492,9 @@ class ContextBrain:
             self.is_processing = True
         
         try:
+            # Try to get programmatic cursor analysis (Phase 1+2+3)
+            programmatic_analysis = self._build_programmatic_analysis()
+            
             # Get current ghost state
             ghost_state = self.ghost_state.get_context_snippet()
             
@@ -308,12 +503,22 @@ class ContextBrain:
                 images_base64=images,
                 user_instruction=instruction,
                 ghost_state=ghost_state if ghost_state else None,
-                audio_context=audio_context
+                audio_context=audio_context,
+                programmatic_analysis=programmatic_analysis
             )
             
-            # Call Azure OpenAI
+            # Call Azure OpenAI (don't sanitize yet - we need raw response for analysis)
             print("[ContextBrain] Sending request to Azure OpenAI...")
-            code = self.ai_client.generate_sync(messages)
+            code = self.ai_client.generate_sync(messages, sanitize=False)
+            
+            # Extract and print debug analysis if present (before sanitization)
+            code = self._extract_and_print_analysis(code)
+            
+            # Now sanitize the code after extracting analysis
+            code = sanitize_code(code)
+            
+            # Convert closing braces to [NAV:DOWN] for smart IDE compatibility
+            code = convert_braces_to_navigation(code)
             
             # Update session memory
             combined_instruction = ""
@@ -369,6 +574,9 @@ class ContextBrain:
             self.is_processing = True
         
         try:
+            # Try to get programmatic cursor analysis (Phase 1+2+3)
+            programmatic_analysis = self._build_programmatic_analysis()
+            
             # Get current ghost state
             ghost_state = self.ghost_state.get_context_snippet()
             
@@ -377,7 +585,8 @@ class ContextBrain:
                 images_base64=images,
                 user_instruction=instruction,
                 ghost_state=ghost_state if ghost_state else None,
-                audio_context=audio_context
+                audio_context=audio_context,
+                programmatic_analysis=programmatic_analysis
             )
             
             # Call Azure OpenAI asynchronously
@@ -440,11 +649,15 @@ class ContextBrain:
             # Get existing history
             history = self.session_memory.get_history()
             
+            # Try to get programmatic cursor analysis
+            programmatic_analysis = self._build_programmatic_analysis()
+            
             # Add system prompt if history is empty
             if not history:
                 messages = self.prompt_builder.build_vision_request(
                     images_base64=images,
-                    user_instruction=instruction
+                    user_instruction=instruction,
+                    programmatic_analysis=programmatic_analysis
                 )
             else:
                 # Build continuation with history

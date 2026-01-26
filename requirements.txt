@@ -15,6 +15,10 @@ Pillow>=10.0.0
 openai>=1.12.0
 python-dotenv>=1.0.0
 
+# Phase 4.5: Web IDE Cursor Extraction (JavaScript Injection)
+selenium>=4.15.0
+webdriver-manager>=4.0.0
+
 # Phase 5: Audio Processing (future)
 # soundcard>=0.4.2
 # faster-whisper>=0.10.0

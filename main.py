@@ -53,16 +53,18 @@ class PhantomKey:
     6. Ctrl+Shift+K kills everything
     """
     
-    def __init__(self, debug: bool = False):
+    def __init__(self, debug: bool = False, selenium_driver=None):
         """
         Initialize PhantomKey.
         
         Args:
             debug: Enable debug mode (verbose logging)
+            selenium_driver: Optional Selenium WebDriver for web IDE cursor extraction
         """
         self.debug = debug
         self._running = False
         self._shutdown_event = threading.Event()
+        self.selenium_driver = selenium_driver
         
         # Initialize components
         print("\n" + "="*50)
@@ -94,8 +96,13 @@ class PhantomKey:
         
         # 4. Context Brain (AI integration)
         print("\n[4/5] Initializing Context Brain...")
-        self.brain = ContextBrain(ai_client=self.ai_client)
+        self.brain = ContextBrain(ai_client=self.ai_client, selenium_driver=self.selenium_driver)
         print("  ✓ Context Brain ready")
+        
+        if self.selenium_driver:
+            print("  ✓ Web IDE cursor extraction enabled (Selenium active)")
+        else:
+            print("  ℹ Web IDE cursor extraction disabled (no Selenium driver)")
         
         # 5. Control Protocol (hotkeys + mouse)
         print("\n[5/5] Initializing Control Protocol...")
@@ -303,6 +310,17 @@ def main():
         action='store_true',
         help='Test Azure OpenAI API connection and exit'
     )
+    parser.add_argument(
+        '--selenium',
+        action='store_true',
+        help='Enable web IDE cursor extraction (requires Chrome with --remote-debugging-port=9222)'
+    )
+    parser.add_argument(
+        '--selenium-port',
+        type=int,
+        default=9222,
+        help='Chrome remote debugging port (default: 9222)'
+    )
     
     args = parser.parse_args()
     
@@ -338,9 +356,26 @@ def main():
     print("                              v6.0 MVP")
     print("="*60 + "\n")
     
+    # Setup Selenium driver if requested
+    selenium_driver = None
+    if args.selenium:
+        try:
+            from utils.cursor_extractor import create_selenium_driver
+            print("🌐 Setting up Selenium for web IDE cursor extraction...")
+            print(f"   Connecting to Chrome on port {args.selenium_port}")
+            print("   Make sure Chrome is running with: chrome.exe --remote-debugging-port=9222")
+            selenium_driver = create_selenium_driver(attach_to_existing=True, debug_port=args.selenium_port)
+            if selenium_driver:
+                print("   ✓ Selenium driver connected")
+            else:
+                print("   ⚠ Could not connect to Chrome - continuing without cursor extraction")
+        except Exception as e:
+            print(f"   ⚠ Selenium setup failed: {e}")
+            print("   Continuing without web IDE cursor extraction...")
+    
     try:
         # Create and start PhantomKey
-        phantom = PhantomKey(debug=args.debug)
+        phantom = PhantomKey(debug=args.debug, selenium_driver=selenium_driver)
         phantom.start()
         phantom.wait()
         
@@ -355,6 +390,14 @@ def main():
         sys.exit(1)
     
     finally:
+        # Cleanup Selenium if it was used
+        if selenium_driver:
+            try:
+                print("\n[Cleanup] Closing Selenium driver...")
+                selenium_driver.quit()
+            except:
+                pass
+        
         print("\n👋 PhantomKey exited")
 
 

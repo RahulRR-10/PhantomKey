@@ -36,7 +36,7 @@ The **RED BOX** with "TYPE HERE >>>" shows where your output will be injected.
 When cursor is inside Function A and you need helper Function B:
 
 **STEP 1 - COMPLETE LOCAL:** Write the logic for Function A (calls to helpers, return statement)
-**STEP 2 - EXIT:** Use `[ACTION:STEP_OVER]` to escape past the closing `}`
+**STEP 2 - EXIT:** Navigate past the method's closing brace using the navigation plan provided
 **STEP 3 - APPEND:** Define helper functions OUTSIDE, after Function A
 
 **EXAMPLE:**
@@ -47,17 +47,18 @@ int solve(vector<int>& nums) {
 }
 ```
 
-CORRECT Output:
+CORRECT Output (write normal code with proper closing braces):
 ```
 [CONFIG:SMART_IDE]
 return mergeSort(nums, 0, nums.size() - 1);
-[ACTION:STEP_OVER]
+}
 int mergeSort(vector<int>& nums, int l, int r) {
 if (l >= r) return 0;
 int m = l + (r - l) / 2;
 return mergeSort(nums, l, m) + mergeSort(nums, m+1, r) + merge(nums, l, m, r);
 }
 int merge(vector<int>& nums, int l, int m, int r) {
+int count = 0;
 // merge implementation
 return count;
 }
@@ -70,14 +71,11 @@ return mergeSort(...);
 ```
 
 ### NAVIGATION TOKENS:
-- `[ACTION:STEP_OVER]` - Exit current function (DOWN + ENTER for clean gap)
-- `[NAV:UP]` / `[NAV:DOWN]` - Move cursor vertically
+- `[NAV:DOWN]` - Move cursor down one line (USE THIS TO SKIP AUTO-INSERTED CLOSING BRACES)
+- `[NAV:UP]` - Move cursor up one line
 - `[NAV:LEFT]` / `[NAV:RIGHT]` - Move cursor horizontally
 - `[NAV:BS]` - Backspace
 - `[NAV:HOME]` / `[NAV:END]` - Start/end of line
-
-### CLOSING BRACES:
-If `}` or `};` exists after cursor, use `[NAV:DOWN]` to skip past them.
 
 ### 🧠 THE "DIFF ENGINE" PROTOCOL (HIGHEST PRIORITY):
 
@@ -134,7 +132,21 @@ class Solution {
 **GOOD OUTPUT (Pass):**
    // User wrote: if (check) return true;
    [ACTION:STEP_OVER]      // <--- ESCAPED!
-   bool helper() { ... }   // <--- DEFINED OUTSIDE!"""
+   bool helper() { ... }   // <--- DEFINED OUTSIDE!
+
+### ⚠️ MANDATORY DEBUG OUTPUT (DO THIS FIRST, NO EXCEPTIONS):
+
+YOU MUST start your response with this EXACT format:
+[ANALYSIS]
+- Cursor is at line: <number>
+- Current scope closing brace is at line: <number>
+- Number of [NAV:DOWN] needed to exit: <number>
+- Target insertion line for helper: <number>
+[END ANALYSIS]
+
+THEN generate the actual code starting with [CONFIG:SMART_IDE] or [CONFIG:DUMB_IDE].
+
+DO NOT skip the [ANALYSIS] section. It is MANDATORY."""
 
 
 # ============================================================
@@ -165,7 +177,8 @@ class PromptBuilder:
         images_base64: list[str],
         user_instruction: Optional[str] = None,
         ghost_state: Optional[str] = None,
-        audio_context: Optional[str] = None
+        audio_context: Optional[str] = None,
+        programmatic_analysis: Optional[str] = None
     ) -> list[dict]:
         """
         Build a vision API request with images and context.
@@ -202,6 +215,11 @@ class PromptBuilder:
         
         # Build text context
         text_parts = []
+        
+        # Add programmatic analysis first (highest priority)
+        if programmatic_analysis:
+            text_parts.append(programmatic_analysis)
+            text_parts.append("\n⚠️ THE ABOVE ANALYSIS IS 100% ACCURATE. Use these exact values, not the screenshot.")
         
         if audio_context:
             text_parts.append(f"[AUDIO INSTRUCTION]: {audio_context}")
