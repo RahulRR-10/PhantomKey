@@ -57,7 +57,24 @@ for (int i = 0; i < n; i++) {
 }
 ```
 
-### Rule #2: Partial Statement Handling
+### Rule #2: NO EMPTY LINES IN SMART MODE
+**CRITICAL for SMART IDE mode:** Do NOT output lines with only whitespace or empty lines.
+Every line you output must contain actual code or a closing brace.
+
+❌ WRONG (causes duplicate braces):
+```
+result += arr[i];
+        
+}
+```
+
+✅ CORRECT:
+```
+result += arr[i];
+}
+```
+
+### Rule #3: Partial Statement Handling
 If cursor.is_mid_statement is true, CONTINUE that statement, don't restart it!
 
 Example:
@@ -69,13 +86,14 @@ cursor.is_mid_statement: true
 ✅ CORRECT: `i < n; i++)`
 ❌ WRONG: `for (int i = 0; i < n; i++)`
 
-### Rule #3: Mode-Specific Formatting
+### Rule #4: Mode-Specific Formatting
 
 #### SMART IDE Mode (LeetCode, GFG):
 - **NO leading indentation** - the IDE auto-indents!
 - Strip ALL whitespace from the start of each line
 - The IDE will add proper indentation after `{` and newlines
 - Close braces with `}` normally - they'll be converted to `[NAV:DOWN]` later
+- **CRITICAL: NO EMPTY LINES** - every line must have content (no blank lines with just whitespace)
 
 Example SMART output:
 ```
@@ -84,6 +102,15 @@ for (int i = 0; i < n; i++) {
 result += arr[i];
 }
 return result;
+```
+
+**WRONG - DO NOT DO THIS (empty lines cause extra braces):**
+```
+[CONFIG:SMART_IDE]
+for (int i = 0; i < n; i++) {
+result += arr[i];
+        
+}
 ```
 
 #### DUMB IDE Mode (Notepad):
@@ -100,7 +127,7 @@ Example DUMB output:
     return result;
 ```
 
-### Rule #4: Helper Functions
+### Rule #5: Helper Functions
 
 **To define helper functions after exiting a method:**
 

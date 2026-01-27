@@ -598,18 +598,22 @@ class GhostHand:
         is_smart_mode = False
         if "[CONFIG:SMART_IDE]" in clean_code:
             is_smart_mode = True
-            clean_code = clean_code.replace("[CONFIG:SMART_IDE]", "").strip()
+            clean_code = clean_code.replace("[CONFIG:SMART_IDE]", "")
+            clean_code = clean_code.strip()  # Safe to strip in SMART mode
         elif "[CONFIG:DUMB_IDE]" in clean_code:
-            clean_code = clean_code.replace("[CONFIG:DUMB_IDE]", "").strip()
+            clean_code = clean_code.replace("[CONFIG:DUMB_IDE]", "")
+            # DON'T strip in DUMB mode - preserve all whitespace!
+            clean_code = clean_code.lstrip('\n').rstrip('\n')  # Only remove leading/trailing newlines
         
         # 4. Normalize Tabs -> 4 Spaces (before flattening)
         clean_code = clean_code.replace("\t", "    ")
         
         # 5. AGGRESSIVE FLATTENING (Fixes the Staircase Bug)
-        # For non-Python languages, strip ALL leading whitespace from every line
+        # For non-Python languages IN SMART MODE, strip ALL leading whitespace from every line
         # The IDE will handle indentation hierarchy naturally after { and newlines
         # Python MUST keep its indentation (it's semantic)
-        if not is_python:
+        # DUMB mode MUST keep indentation (no auto-indent available)
+        if not is_python and is_smart_mode:
             # (?m) = Multiline mode (^ matches start of each line)
             # ^\s+ = One or more whitespace chars at start of line
             clean_code = re.sub(r'(?m)^\s+', '', clean_code)
@@ -622,12 +626,22 @@ class GhostHand:
         for line in source_lines:
             stripped = line.strip()
             
-            # CASE A: Inline Definition (Array/Lambda) -> Keep Intact
-            # If it opens AND closes on the same line, type it literally
-            # e.g., "int arr[] = {1, 2, 3};" or "auto f = []() { return 1; };"
-            if '{' in line and '}' in line:
-                final_lines.append(line)
+            # Skip completely empty lines (whitespace only) - they cause staircase issues
+            if not stripped:
                 continue
+            
+            # CASE A: Inline Definition (Array/Lambda) -> Keep Intact
+            # True inline: opening and closing on same line, for arrays/initializers
+            # e.g., "int arr[] = {1, 2, 3};" or "vector<int> v = {10, 20};"
+            # NOT "} else if {" - that's a closing brace + new opening
+            if '{' in stripped and '}' in stripped:
+                # Check if it's TRULY inline (e.g., array initialization)
+                # vs. closing brace followed by else/else if
+                if not stripped.startswith('}'):
+                    # It's a true inline definition
+                    final_lines.append(line)
+                    continue
+                # If it starts with }, fall through to handle the closing brace
             
             if is_smart_mode:
                 # CASE B: Class/Struct Closer ("};")
@@ -638,11 +652,29 @@ class GhostHand:
                 
                 # CASE C: Standard Block Closer ("}")
                 # Logic: Down Arrow (skip '}') -> (newline handled by next line)
+                # This handles ANY line that only contains a closing brace (even with weird whitespace)
                 if stripped == "}":
                     final_lines.append("\x1D")
                     continue
+                
+                # CASE D: Line STARTS with closing brace then has more code
+                # e.g., "} else if (...) {" or "} else {"
+                # Replace the leading } with [NAV:DOWN], keep the rest
+                if stripped.startswith('}'):
+                    # Replace the } at the start with navigation marker
+                    rest_of_line = stripped[1:].lstrip()  # Remove } and any spaces after
+                    final_lines.append(f"\x1D\n{rest_of_line}")
+                    continue
+                
+                # CASE E: Line with code that ENDS with a closing brace
+                # e.g., "return false;}" (shouldn't happen but be safe)
+                # Keep the code but replace the } at the end
+                if stripped.endswith('}') and len(stripped) > 1 and not '{' in stripped:
+                    # Replace the trailing } with navigation
+                    final_lines.append(line.rstrip('}') + '\x1D')
+                    continue
             
-            # CASE D: Normal Line -> Keep as-is
+            # CASE F: Normal Line -> Keep as-is
             final_lines.append(line)
         
         # Reassemble with newlines
