@@ -53,18 +53,20 @@ class PhantomKey:
     6. Ctrl+Shift+K kills everything
     """
     
-    def __init__(self, debug: bool = False, selenium_driver=None):
+    def __init__(self, debug: bool = False, selenium_driver=None, use_dual_llm: bool = False):
         """
         Initialize PhantomKey.
         
         Args:
             debug: Enable debug mode (verbose logging)
             selenium_driver: Optional Selenium WebDriver for web IDE cursor extraction
+            use_dual_llm: If True, use dual-LLM architecture (4o vision + 4.1 coding)
         """
         self.debug = debug
         self._running = False
         self._shutdown_event = threading.Event()
         self.selenium_driver = selenium_driver
+        self.use_dual_llm = use_dual_llm
         
         # Initialize components
         print("\n" + "="*50)
@@ -96,8 +98,15 @@ class PhantomKey:
         
         # 4. Context Brain (AI integration)
         print("\n[4/5] Initializing Context Brain...")
-        self.brain = ContextBrain(ai_client=self.ai_client, selenium_driver=self.selenium_driver)
-        print("  ✓ Context Brain ready")
+        self.brain = ContextBrain(
+            ai_client=self.ai_client if not self.use_dual_llm else None,
+            selenium_driver=self.selenium_driver,
+            use_dual_llm=self.use_dual_llm
+        )
+        if self.use_dual_llm:
+            print("  ✓ Context Brain ready (DUAL-LLM mode: 4o + 4.1)")
+        else:
+            print("  ✓ Context Brain ready (Single-LLM mode)")
         
         if self.selenium_driver:
             print("  ✓ Web IDE cursor extraction enabled (Selenium active)")
@@ -321,6 +330,11 @@ def main():
         default=9222,
         help='Chrome remote debugging port (default: 9222)'
     )
+    parser.add_argument(
+        '--dual-llm',
+        action='store_true',
+        help='Use dual LLM setup (4o for vision, 4.1 for coding)'
+    )
     
     args = parser.parse_args()
     
@@ -375,7 +389,11 @@ def main():
     
     try:
         # Create and start PhantomKey
-        phantom = PhantomKey(debug=args.debug, selenium_driver=selenium_driver)
+        phantom = PhantomKey(
+            debug=args.debug,
+            selenium_driver=selenium_driver,
+            use_dual_llm=args.dual_llm
+        )
         phantom.start()
         phantom.wait()
         

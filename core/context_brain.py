@@ -16,6 +16,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from ai.api_client import AIClient
 from ai.prompt_engine import PromptBuilder
+from ai.vision_prompt import build_vision_messages, parse_vision_response
+from ai.coding_prompt import build_coding_messages
 from utils.text_sanitizer import sanitize_code
 from utils.cursor_extractor import WebIDECursorExtractor
 from utils.structure_parser import CodeStructureParser
@@ -258,15 +260,29 @@ class ContextBrain:
     - API calls to Azure OpenAI
     """
     
-    def __init__(self, ai_client: Optional[AIClient] = None, selenium_driver=None):
+    def __init__(self, ai_client: Optional[AIClient] = None, selenium_driver=None, use_dual_llm: bool = False):
         """
         Initialize the Context Brain.
         
         Args:
             ai_client: AIClient instance (creates new one if None)
             selenium_driver: Selenium WebDriver for cursor extraction (optional)
+            use_dual_llm: If True, use dual-LLM architecture (4o + 4.1)
         """
-        self.ai_client = ai_client or AIClient()
+        self.use_dual_llm = use_dual_llm
+        
+        if use_dual_llm:
+            # Import and create dual client
+            from ai.api_client import AIClientDual
+            self.ai_client_dual = AIClientDual()
+            self.ai_client = None  # Not used in dual mode
+            print("[ContextBrain] Using DUAL-LLM mode (4o vision + 4.1 coding)")
+        else:
+            # Traditional single-model mode
+            self.ai_client = ai_client or AIClient()
+            self.ai_client_dual = None
+            print("[ContextBrain] Using SINGLE-LLM mode")
+        
         self.prompt_builder = PromptBuilder()
         self.session_memory = SessionMemory()
         self.ghost_state = GhostState()
@@ -475,7 +491,7 @@ class ContextBrain:
         """
         Process evidence (images + audio) and generate code.
         
-        This is the SYNCHRONOUS version - blocks until code is ready.
+        Routes to either single-LLM or dual-LLM processing based on configuration.
         
         Args:
             images: List of base64-encoded screenshots
@@ -485,6 +501,11 @@ class ContextBrain:
         Returns:
             Generated code string
         """
+        # Route to appropriate processing method
+        if self.use_dual_llm:
+            return self.process_evidence_dual(images, audio_context, instruction)
+        
+        # Original single-LLM processing
         with self.processing_lock:
             if self.is_processing:
                 print("[ContextBrain] Already processing, please wait...")
@@ -543,6 +564,129 @@ class ContextBrain:
             
             if self.on_error:
                 self.on_error(error_msg)
+            
+            return ""
+            
+        finally:
+            with self.processing_lock:
+                self.is_processing = False
+    
+    def process_evidence_dual(
+        self,
+        images: list[str],
+        audio_context: Optional[str] = None,
+        instruction: Optional[str] = None
+    ) -> str:
+        """
+        Process evidence using dual-LLM architecture (4o vision + 4.1 coding).
+        
+        Two-stage pipeline:
+        1. Stage 1 (GPT-4o): Analyze screenshots → Extract structured JSON
+        2. Stage 2 (GPT-4.1): JSON context → Generate code
+        
+        Args:
+            images: List of base64-encoded screenshots
+            audio_context: Transcribed audio instruction
+            instruction: Explicit text instruction
+            
+        Returns:
+            Generated code string
+        """
+        with self.processing_lock:
+            if self.is_processing:
+                print("[ContextBrain] Already processing, please wait...")
+                return ""
+            self.is_processing = True
+        
+        try:
+            # ========================================
+            # STAGE 1: Vision Extraction (GPT-4o)
+            # ========================================
+            print("\n" + "="*60)
+            print("🔍 STAGE 1: Vision Analysis (GPT-4o)")
+            print("="*60)
+            
+            # Build vision messages
+            vision_messages = build_vision_messages(images, instruction)
+            
+            # Extract structured context
+            vision_context = self.ai_client_dual.extract_vision(vision_messages)
+            
+            # Validate and parse
+            vision_context = parse_vision_response(vision_context)
+            
+            print(f"  Platform: {vision_context['ide']['platform']}")
+            print(f"  Mode: {vision_context['ide']['mode']}")
+            print(f"  Cursor: Line {vision_context['cursor']['line']}, Col {vision_context['cursor']['column']}")
+            print(f"  Next line: '{vision_context['next_line_content']}'")
+            
+            # ========================================
+            # STAGE 1.5: Merge with Programmatic Analysis (if available)
+            # ========================================
+            programmatic_context = None
+            if self.cursor_extractor.enabled:
+                print("\n📊 Merging with programmatic analysis (Selenium)...")
+                programmatic_context = self._build_programmatic_analysis()
+                
+                # Programmatic data overrides vision data (it's more accurate)
+                if programmatic_context:
+                    print("  ✓ Programmatic analysis will take precedence")
+            
+            # ========================================
+            # STAGE 2: Code Generation (GPT-4.1)
+            # ========================================
+            print("\n" + "="*60)
+            print("🤖 STAGE 2: Code Generation (GPT-4.1)")
+            print("="*60)
+            
+            # Build coding messages with context
+            coding_messages = build_coding_messages(
+                vision_context,
+                instruction=instruction,
+                programmatic_context=programmatic_context
+            )
+            
+            # Generate code (don't sanitize yet - need raw for analysis)
+            code = self.ai_client_dual.generate_code(coding_messages, sanitize=False)
+            
+            # Extract and print debug analysis if present
+            code = self._extract_and_print_analysis(code)
+            
+            # Sanitize code
+            code = sanitize_code(code)
+            
+            # Convert closing braces to navigation tokens (handled by ghost_hand.load_solution)
+            # No need to call convert_braces_to_navigation here - it's done in load_solution
+            
+            # Update session memory
+            combined_instruction = ""
+            if audio_context:
+                combined_instruction += f"[Audio]: {audio_context} "
+            if instruction:
+                combined_instruction += instruction
+            
+            self.session_memory.add_user_turn(images, combined_instruction or None)
+            self.session_memory.add_assistant_turn(code)
+            
+            # Notify callback if set
+            if self.on_code_ready:
+                self.on_code_ready(code)
+            
+            print(f"\n✅ Dual-LLM processing complete ({len(code)} chars generated)")
+            print("="*60 + "\n")
+            
+            return code
+            
+        except Exception as e:
+            error_msg = f"Dual-LLM processing error: {e}"
+            print(f"[ContextBrain] {error_msg}")
+            
+            if self.on_error:
+                self.on_error(error_msg)
+            
+            # Print stack trace for debugging
+            import traceback
+            traceback.print_exc()
             
             return ""
             

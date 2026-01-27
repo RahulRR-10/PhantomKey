@@ -283,6 +283,198 @@ class AIClient:
 
 
 # ============================================================
+# AIClientDual Class (Two-Model Architecture)
+# ============================================================
+
+class AIClientDual:
+    """
+    Dual-LLM client: GPT-4o for vision extraction, GPT-4.1 for code generation.
+    
+    This enables a two-stage pipeline:
+    1. Stage 1 (4o): Analyze screenshots → Extract structured JSON
+    2. Stage 2 (4.1): JSON context → Generate code
+    
+    Benefits:
+    - Cost optimization (4o is cheaper for vision)
+    - Better code quality (4.1 focuses on coding without image distraction)
+    - Reduced context (4.1 gets clean JSON instead of massive image tokens)
+    """
+    
+    def __init__(
+        self,
+        vision_endpoint: str = None,
+        vision_api_key: str = None,
+        vision_deployment: str = None,
+        coding_endpoint: str = None,
+        coding_api_key: str = None,
+        coding_deployment: str = None,
+        api_version: str = None,
+        timeout: int = None
+    ):
+        """
+        Initialize dual-LLM client with separate resources.
+        
+        Args:
+            vision_endpoint: Azure endpoint for vision model (GPT-4o)
+            vision_api_key: API key for vision resource
+            vision_deployment: Deployment name for GPT-4o
+            coding_endpoint: Azure endpoint for coding model (GPT-4.1)
+            coding_api_key: API key for coding resource
+            coding_deployment: Deployment name for GPT-4.1
+            api_version: API version
+            timeout: Request timeout in seconds
+        """
+        # Load config from environment
+        config = get_config()
+        
+        # Vision model configuration
+        self.vision_endpoint = vision_endpoint or os.getenv("AZURE_OPENAI_ENDPOINT_VISION", config["endpoint"])
+        self.vision_api_key = vision_api_key or os.getenv("AZURE_OPENAI_API_KEY_VISION", config["api_key"])
+        self.vision_deployment = vision_deployment or os.getenv("AZURE_OPENAI_DEPLOYMENT_VISION", "gpt-4o")
+        
+        # Coding model configuration
+        self.coding_endpoint = coding_endpoint or os.getenv("AZURE_OPENAI_ENDPOINT_CODING", config["endpoint"])
+        self.coding_api_key = coding_api_key or os.getenv("AZURE_OPENAI_API_KEY_CODING", config["api_key"])
+        self.coding_deployment = coding_deployment or os.getenv("AZURE_OPENAI_DEPLOYMENT_CODING", "gpt-4.1")
+        
+        # Shared settings
+        self.api_version = api_version or config["api_version"]
+        self.timeout = timeout or config["timeout"]
+        
+        # Validate configuration
+        self._validate_config()
+        
+        # Initialize separate clients for each model
+        try:
+            from openai import AzureOpenAI
+        except ImportError:
+            raise ImportError("openai package not installed. Run: pip install openai")
+        
+        # Vision client (GPT-4o)
+        self.vision_client = AzureOpenAI(
+            api_key=self.vision_api_key,
+            api_version=self.api_version,
+            azure_endpoint=self.vision_endpoint,
+            timeout=self.timeout
+        )
+        
+        # Coding client (GPT-4.1)
+        self.coding_client = AzureOpenAI(
+            api_key=self.coding_api_key,
+            api_version=self.api_version,
+            azure_endpoint=self.coding_endpoint,
+            timeout=self.timeout
+        )
+        
+        print(f"[AIClientDual] Initialized dual-LLM client")
+        print(f"  Vision: {self.vision_deployment} @ {self.vision_endpoint}")
+        print(f"  Coding: {self.coding_deployment} @ {self.coding_endpoint}")
+    
+    def _validate_config(self):
+        """Validate that all required configuration is present."""
+        # Validate vision config
+        if not self.vision_api_key or "your" in self.vision_api_key.lower():
+            raise ValueError(
+                "Vision model API key not configured.\n"
+                "Set AZURE_OPENAI_API_KEY_VISION in .env file."
+            )
+        
+        if not self.vision_endpoint or "your" in self.vision_endpoint.lower():
+            raise ValueError(
+                "Vision model endpoint not configured.\n"
+                "Set AZURE_OPENAI_ENDPOINT_VISION in .env file."
+            )
+        
+        # Validate coding config
+        if not self.coding_api_key or "your" in self.coding_api_key.lower():
+            raise ValueError(
+                "Coding model API key not configured.\n"
+                "Set AZURE_OPENAI_API_KEY_CODING in .env file."
+            )
+        
+        if not self.coding_endpoint or "your" in self.coding_endpoint.lower():
+            raise ValueError(
+                "Coding model endpoint not configured.\n"
+                "Set AZURE_OPENAI_ENDPOINT_CODING in .env file."
+            )
+    
+    def extract_vision(self, messages: list[dict]) -> dict:
+        """
+        Stage 1: Extract structured context from screenshots using GPT-4o.
+        
+        Args:
+            messages: Messages array with vision prompt + images
+            
+        Returns:
+            Parsed JSON dictionary with cursor, visible_code, ide info, etc.
+        """
+        import json
+        
+        try:
+            print(f"[AIClientDual] Stage 1: Vision extraction ({self.vision_deployment})...")
+            
+            response = self.vision_client.chat.completions.create(
+                model=self.vision_deployment,
+                messages=messages,
+                response_format={"type": "json_object"},
+                temperature=0.1,
+                max_tokens=4096
+            )
+            
+            raw_json = response.choices[0].message.content
+            vision_context = json.loads(raw_json)
+            
+            print(f"[AIClientDual] ✓ Vision extraction complete")
+            print(f"  Platform: {vision_context.get('ide', {}).get('platform', 'unknown')}")
+            print(f"  Mode: {vision_context.get('ide', {}).get('mode', 'unknown')}")
+            print(f"  Cursor Line: {vision_context.get('cursor', {}).get('line', '?')}")
+            
+            return vision_context
+            
+        except json.JSONDecodeError as e:
+            print(f"[AIClientDual] Error: Invalid JSON from vision model: {e}")
+            print(f"Raw response: {raw_json[:500]}")
+            raise
+        except Exception as e:
+            print(f"[AIClientDual] Error in vision extraction: {e}")
+            raise
+    
+    def generate_code(self, messages: list[dict], sanitize: bool = True) -> str:
+        """
+        Stage 2: Generate code from structured context using GPT-4.1.
+        
+        Args:
+            messages: Messages array with coding prompt + JSON context
+            sanitize: Whether to clean the output
+            
+        Returns:
+            Generated code string
+        """
+        try:
+            print(f"[AIClientDual] Stage 2: Code generation ({self.coding_deployment})...")
+            
+            response = self.coding_client.chat.completions.create(
+                model=self.coding_deployment,
+                messages=messages,
+                temperature=0.1,
+                max_tokens=4096
+            )
+            
+            code = response.choices[0].message.content or ""
+            
+            print(f"[AIClientDual] ✓ Code generation complete ({len(code)} chars)")
+            
+            if sanitize:
+                from utils.text_sanitizer import sanitize_code
+                return sanitize_code(code)
+            return code
+            
+        except Exception as e:
+            print(f"[AIClientDual] Error in code generation: {e}")
+            raise
+
+
+# ============================================================
 # Factory Function
 # ============================================================
 
@@ -298,6 +490,23 @@ def create_client(**kwargs) -> AIClient:
         client = create_client(temperature=0.2)
     """
     return AIClient(**kwargs)
+
+
+def create_dual_client(**kwargs) -> AIClientDual:
+    """
+    Factory function to create an AIClientDual with optional overrides.
+    
+    Usage:
+        # Use environment config
+        client = create_dual_client()
+        
+        # Override deployments
+        client = create_dual_client(
+            vision_deployment="gpt-4o",
+            coding_deployment="gpt-4-turbo"
+        )
+    """
+    return AIClientDual(**kwargs)
 
 
 # ============================================================
