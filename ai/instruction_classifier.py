@@ -34,6 +34,18 @@ CODING examples (instructions that should modify code):
 - "use dynamic programming"
 - "that needs a base case"
 - "check for null first"
+- "solve this problem"
+- "solve this coding problem"
+- "give the optimized solution"
+- "write an optimized solution"
+- "solve this question"
+- "solve this coding question"
+- "start solving"
+- "can you solve this"
+- "implement the solution"
+- "write the code"
+- "code this problem"
+- "fix this bug"
 
 CHITCHAT examples (ignore these):
 - "how's the weather today"
@@ -48,9 +60,9 @@ CHITCHAT examples (ignore these):
 
 Rules:
 1. If it mentions code elements (variables, algorithms, data structures) → CODING
-2. If it's about modifying the current solution → CODING
-3. If it's social/casual conversation → CHITCHAT
-4. When uncertain, lean toward CHITCHAT (conservative)
+2. If it's about solving/writing/optimizing code → CODING
+3. If it mentions "problem", "solution", "coding", "algorithm" → CODING
+4. If it's social/casual conversation → CHITCHAT
 5. Short filler words (hmm, uh, okay) → CHITCHAT
 """
 
@@ -151,21 +163,32 @@ class InstructionClassifier:
         """Fallback heuristic classification when API unavailable."""
         text_lower = text.lower()
         
-        # Coding keywords
+        # Strong coding keywords (high confidence)
+        strong_coding_keywords = [
+            "solve", "solution", "optimized", "optimize", "algorithm", "code",
+            "coding", "problem", "question", "implement", "write", "fix", "debug"
+        ]
+        
+        # Check for strong keywords first
+        for keyword in strong_coding_keywords:
+            if keyword in text_lower:
+                return ("CODING", 0.9)
+        
+        # Weaker coding keywords
         coding_keywords = [
-            "use", "try", "add", "change", "make", "instead", "algorithm",
+            "use", "try", "add", "change", "make", "instead",
             "hashmap", "array", "vector", "list", "map", "set", "queue", "stack",
             "function", "method", "variable", "return", "loop", "if", "else",
             "bfs", "dfs", "dijkstra", "dynamic", "programming", "recursive",
-            "o(n)", "complexity", "optimize", "fix", "bug", "error", "null",
-            "initialize", "declare", "define", "implement", "sort", "search"
+            "o(n)", "complexity", "null", "initialize", "declare", "define",
+            "sort", "search", "string", "integer", "boolean"
         ]
         
         for keyword in coding_keywords:
             if keyword in text_lower:
-                return ("CODING", 0.7)
+                return ("CODING", 0.75)
         
-        return ("CHITCHAT", 0.7)
+        return ("CHITCHAT", 0.8)
     
     def is_coding_instruction(self, transcribed_text: str) -> bool:
         """Returns True if classified as coding instruction."""

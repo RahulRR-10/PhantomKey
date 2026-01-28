@@ -32,7 +32,8 @@ class AudioProcessor:
         min_phrase_length: int = 3,
         action_cooldown: float = 2.0,
         pause_threshold: float = 1.5,
-        min_sentence_length: int = 5
+        min_sentence_length: int = 5,
+        debug: bool = False
     ):
         """
         Initialize AudioProcessor.
@@ -46,6 +47,7 @@ class AudioProcessor:
             action_cooldown: Seconds between actions
             pause_threshold: Seconds of silence before sending to classifier
             min_sentence_length: Minimum words in accumulated sentence
+            debug: Enable debug logging
         """
         self.whisper = local_whisper
         self.classifier = classifier
@@ -55,6 +57,7 @@ class AudioProcessor:
         self.action_cooldown = action_cooldown
         self.pause_threshold = pause_threshold
         self.min_sentence_length = min_sentence_length
+        self.debug = debug
         
         self._running = False
         self._paused = False
@@ -182,6 +185,9 @@ class AudioProcessor:
                             pause_duration = self._transcript_unchanged_count * self.transcription_interval
                             print(f"[AudioProcessor] ✓ Complete sentence detected ({pause_duration:.1f}s stable) - processing...")
                             self._check_for_instruction(self._accumulated_text)
+                            
+                            # Clear buffer and state after processing
+                            self.whisper.clear_buffer()
                             self._accumulated_text = ""
                             self._last_transcript = ""
                             self._transcript_unchanged_count = 0
@@ -198,14 +204,19 @@ class AudioProcessor:
                         print(f"[AudioProcessor] Accumulating: \"{transcript}\"")
                 
                 else:
-                    # Empty transcript - reset if we have accumulated text
+                    # Empty transcript - only process if we have accumulated text and enough silence
                     if self._accumulated_text and not self._silence_detected:
-                        print(f"[AudioProcessor] Silence detected - processing accumulated text...")
-                        self._check_for_instruction(self._accumulated_text)
-                        self._accumulated_text = ""
-                        self._last_transcript = ""
-                        self._transcript_unchanged_count = 0
-                        self._silence_detected = True
+                        # Check if enough time has passed since last speech
+                        if current_time - self._last_speech_time >= self.pause_threshold:
+                            print(f"[AudioProcessor] Silence detected - processing accumulated text...")
+                            self._check_for_instruction(self._accumulated_text)
+                            
+                            # Clear everything
+                            self.whisper.clear_buffer()
+                            self._accumulated_text = ""
+                            self._last_transcript = ""
+                            self._transcript_unchanged_count = 0
+                            self._silence_detected = True
                 
                 time.sleep(self.transcription_interval)
                 
@@ -218,26 +229,32 @@ class AudioProcessor:
     def _check_for_instruction(self, transcript: str) -> None:
         """Check if accumulated transcript contains a coding instruction."""
         # Cooldown check - prevent rapid-fire triggers
-        if time.time() - self._last_action_time < self.action_cooldown:
-            print(f"[AudioProcessor] Cooldown active, ignoring...")
+        time_since_last = time.time() - self._last_action_time
+        if time_since_last < self.action_cooldown:
+            if self.debug:
+                print(f"[AudioProcessor] Cooldown active ({self.action_cooldown - time_since_last:.1f}s remaining), ignoring...")
             return
         
-        # Skip if already processed
+        # Skip if already processed this exact text
         if transcript == self._processed_text:
+            if self.debug:
+                print(f"[AudioProcessor] Already processed, ignoring...")
             return
         
         # Check minimum sentence length
         word_count = len(transcript.split())
         if word_count < self.min_sentence_length:
             print(f"[AudioProcessor] Too short ({word_count} words), ignoring...")
+            self._processed_text = transcript  # Mark as processed to prevent retry
             return
         
         # Classify the complete sentence
+        print(f"[AudioProcessor] Classifying: \"{transcript}\"")
         classification, confidence = self.classifier.classify(transcript)
         
         if classification == "CODING":
-            print(f"\n🎤 [Audio] \"{transcript}\"")
-            print(f"   Classification: {classification} ({confidence:.0%})")
+            print(f"\n🎤 [CODING DETECTED] \"{transcript}\"")
+            print(f"   Confidence: {confidence:.0%}")
             
             self.stats["coding_instructions"] += 1
             self._last_action_time = time.time()
@@ -247,7 +264,7 @@ class AudioProcessor:
             if self.on_coding_instruction:
                 self.on_coding_instruction(transcript)
         else:
-            print(f"[AudioProcessor] Not coding ({classification}), ignoring...")
+            print(f"[AudioProcessor] Not coding ({classification}, {confidence:.0%}), ignoring...")
             self.stats["chitchat_filtered"] += 1
             self._processed_text = transcript
     

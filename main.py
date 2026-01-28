@@ -189,7 +189,8 @@ class PhantomKey:
                     transcription_interval=AUDIO_TRANSCRIPTION_INTERVAL,
                     pause_threshold=AUDIO_PAUSE_THRESHOLD,
                     min_sentence_length=AUDIO_MIN_SENTENCE_LENGTH,
-                    action_cooldown=AUDIO_ACTION_COOLDOWN
+                    action_cooldown=AUDIO_ACTION_COOLDOWN,
+                    debug=self.debug
                 )
                 
                 self.audio_capture = AudioCapture(
@@ -253,7 +254,15 @@ class PhantomKey:
         if not has_new_evidence:
             print("▶ Ctrl+Alt+]: Resuming existing solution (no new evidence)")
             self.ghost_hand.resume()
+            
+            # Resume audio detection
+            if self.audio_processor:
+                self.audio_processor.resume()
+            if self.audio_capture:
+                self.audio_capture.resume()
+            
             print("▶ Ghost Hand resumed")
+            print("▶ Audio detection re-enabled")
             return
         
         # CASE B: New evidence exists - regenerate solution with AI
@@ -312,11 +321,26 @@ class PhantomKey:
             # 7. Resume GhostHand
             self.ghost_hand.resume()
             print("▶ Ghost Hand resumed")
+            
+            # 8. Resume audio detection
+            if self.audio_processor:
+                self.audio_processor.resume()
+            if self.audio_capture:
+                self.audio_capture.resume()
+                print("▶ Audio detection re-enabled")
     
     def _on_interrupt(self) -> None:
-        """Handler for mouse click: Pause for manual typing."""
+        """Handler for mouse click: Pause for manual typing and disable audio."""
         self.ghost_hand.pause()
+        
+        # Pause audio detection
+        if self.audio_processor:
+            self.audio_processor.pause()
+        if self.audio_capture:
+            self.audio_capture.pause()
+        
         print("🖱 Mouse click detected - Ghost Hand paused")
+        print("   🎤 Audio detection disabled")
         print("   Type manually, then press Ctrl+Alt+] to resume with AI")
     
     def _handle_error_correct(self) -> None:
@@ -440,9 +464,11 @@ class PhantomKey:
         print("="*50)
         print("\nControls:")
         print("  Ctrl+Alt+[    → Capture screenshot")
-        print("  Ctrl+Alt+]    → Deploy AI solution")
+        print("  Ctrl+Alt+]    → Deploy AI solution (resumes audio)")
         print("  Ctrl+Alt+\\    → Error correction (extract → analyze → fix)")
-        print("  Mouse Click   → Pause for manual typing")
+        print("  Mouse Click   → Pause for manual typing (disables audio)")
+        if self.audio_capture and self.audio_processor:
+            print("  🎤 Voice       → Say coding commands (continuous)")
         print("  Ctrl+Shift+K  → Kill switch (exit)")
         print("\n" + "="*50)
         print("Waiting for commands... (Press Ctrl+Shift+K to exit)")
