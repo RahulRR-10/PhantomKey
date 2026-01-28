@@ -280,7 +280,16 @@ def build_coding_messages(vision_context: dict, instruction: str | None = None, 
     
     text_parts = []
     
-    # Add programmatic context if available (highest priority)
+    # Add instruction FIRST if provided (highest priority - user's voice command)
+    if instruction:
+        text_parts.append("═" * 60)
+        text_parts.append("🎯 USER INSTRUCTION (PRIMARY OBJECTIVE)")
+        text_parts.append("═" * 60)
+        text_parts.append(instruction)
+        text_parts.append("═" * 60)
+        text_parts.append("\n⚠️ CRITICAL: Your code MUST fulfill the above instruction!\n")
+    
+    # Add programmatic context if available (highest priority for technical details)
     if programmatic_context:
         text_parts.append("## PROGRAMMATIC ANALYSIS (100% ACCURATE):\n")
         text_parts.append(programmatic_context)
@@ -289,10 +298,6 @@ def build_coding_messages(vision_context: dict, instruction: str | None = None, 
     # Add vision context as JSON
     text_parts.append("## VISION ANALYSIS JSON:\n")
     text_parts.append(json.dumps(vision_context, indent=2))
-    
-    # Add instruction if provided
-    if instruction:
-        text_parts.append(f"\n## USER INSTRUCTION:\n{instruction}")
     
     # Add task summary if available
     if vision_context.get("task", {}).get("problem_visible"):

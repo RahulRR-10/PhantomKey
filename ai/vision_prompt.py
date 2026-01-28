@@ -147,7 +147,7 @@ def build_vision_messages(images_base64: list[str], instruction: str | None = No
     # Add text instruction
     text = "Analyze the screenshot(s) and extract the structured information as JSON."
     if instruction:
-        text += f"\n\nAdditional context: {instruction}"
+        text += f"\n\n=== USER INSTRUCTION ===\n{instruction}\n\nMake sure to consider this instruction when analyzing the code context."
     
     user_content.append({
         "type": "text",

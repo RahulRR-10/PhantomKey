@@ -8,6 +8,7 @@
 import sys
 import os
 import threading
+import winsound
 from typing import Optional, Callable
 from datetime import datetime
 
@@ -260,7 +261,7 @@ class ContextBrain:
     - API calls to Azure OpenAI
     """
     
-    def __init__(self, ai_client: Optional[AIClient] = None, selenium_driver=None, use_dual_llm: bool = False):
+    def __init__(self, ai_client: Optional[AIClient] = None, selenium_driver=None, use_dual_llm: bool = False, debug: bool = False):
         """
         Initialize the Context Brain.
         
@@ -268,8 +269,10 @@ class ContextBrain:
             ai_client: AIClient instance (creates new one if None)
             selenium_driver: Selenium WebDriver for cursor extraction (optional)
             use_dual_llm: If True, use dual-LLM architecture (4o + 4.1)
+            debug: If True, enable debug mode with audio beeps
         """
         self.use_dual_llm = use_dual_llm
+        self.debug = debug
         
         if use_dual_llm:
             # Import and create dual client
@@ -602,6 +605,9 @@ class ContextBrain:
             # ========================================
             # STAGE 1: Vision Extraction (GPT-4o)
             # ========================================
+            if self.debug:
+                winsound.Beep(800, 150)  # High beep for vision stage
+            
             print("\n" + "="*60)
             print("🔍 STAGE 1: Vision Analysis (GPT-4o)")
             print("="*60)
@@ -635,14 +641,19 @@ class ContextBrain:
             # ========================================
             # STAGE 2: Code Generation (GPT-4.1)
             # ========================================
+            if self.debug:
+                winsound.Beep(600, 150)  # Lower beep for coding stage
+            
             print("\n" + "="*60)
             print("🤖 STAGE 2: Code Generation (GPT-4.1)")
             print("="*60)
             
             # Build coding messages with context
+            # Prioritize audio_context over instruction
+            final_instruction = audio_context or instruction
             coding_messages = build_coding_messages(
                 vision_context,
-                instruction=instruction,
+                instruction=final_instruction,
                 programmatic_context=programmatic_context
             )
             
@@ -671,6 +682,9 @@ class ContextBrain:
             # Notify callback if set
             if self.on_code_ready:
                 self.on_code_ready(code)
+            
+            if self.debug:
+                winsound.Beep(1000, 200)  # Success beep (high, longer)
             
             print(f"\n✅ Dual-LLM processing complete ({len(code)} chars generated)")
             print("="*60 + "\n")

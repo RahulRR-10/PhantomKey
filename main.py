@@ -117,7 +117,8 @@ class PhantomKey:
         self.brain = ContextBrain(
             ai_client=self.ai_client if not self.use_dual_llm else None,
             selenium_driver=self.selenium_driver,
-            use_dual_llm=self.use_dual_llm
+            use_dual_llm=self.use_dual_llm,
+            debug=self.debug
         )
         if self.use_dual_llm:
             print("  ✓ Context Brain ready (DUAL-LLM mode: 4o + 4.1)")
@@ -185,12 +186,15 @@ class PhantomKey:
                     local_whisper=self.local_whisper,
                     classifier=self.classifier,
                     on_coding_instruction=self._on_audio_instruction,
-                    transcription_interval=0.5
+                    transcription_interval=AUDIO_TRANSCRIPTION_INTERVAL,
+                    pause_threshold=AUDIO_PAUSE_THRESHOLD,
+                    min_sentence_length=AUDIO_MIN_SENTENCE_LENGTH,
+                    action_cooldown=AUDIO_ACTION_COOLDOWN
                 )
                 
                 self.audio_capture = AudioCapture(
-                    window_duration=0.5,
-                    energy_threshold=0.01,
+                    window_duration=AUDIO_CHUNK_DURATION,
+                    energy_threshold=AUDIO_ENERGY_THRESHOLD,
                     on_audio_window=self.audio_processor.on_audio_window
                 )
                 
@@ -346,15 +350,22 @@ class PhantomKey:
             self.ghost_hand.eraser.reset()
             self.ghost_hand.buffer.clear()
             
-            # Process with AI
+            # Process with AI (use dual-LLM if enabled)
             print("🤖 Processing with AI...")
             start_time = time.time()
             
-            code = self.brain.process_evidence(
-                images=[screenshot],
-                audio_context=transcribed_text,
-                instruction=None
-            )
+            if self.use_dual_llm:
+                code = self.brain.process_evidence_dual(
+                    images=[screenshot],
+                    audio_context=transcribed_text,
+                    instruction=None
+                )
+            else:
+                code = self.brain.process_evidence(
+                    images=[screenshot],
+                    audio_context=transcribed_text,
+                    instruction=None
+                )
             
             print(f"⏱ AI response: {time.time() - start_time:.1f}s")
             
