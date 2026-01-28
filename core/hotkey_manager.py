@@ -84,6 +84,7 @@ class HotkeyManager:
     HOTKEY_ADD_EVIDENCE = 1
     HOTKEY_DEPLOY = 2
     HOTKEY_KILL = 3
+    HOTKEY_ERROR_CORRECT = 4
     
     def __init__(self):
         """Initialize the hotkey manager."""
