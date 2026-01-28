@@ -135,18 +135,29 @@ class AIClient:
         """Initialize Azure OpenAI clients."""
         try:
             from openai import AzureOpenAI, AsyncAzureOpenAI
-        except ImportError:
-            raise ImportError(
-                "openai package not installed.\n"
-                "Run: pip install openai"
-            )
+            import httpx
+        except ImportError as e:
+            if "httpx" in str(e):
+                raise ImportError(
+                    "httpx package not installed.\n"
+                    "Run: pip install httpx"
+                )
+            else:
+                raise ImportError(
+                    "openai package not installed.\n"
+                    "Run: pip install openai"
+                )
+        
+        # Create httpx client with timeout for better compatibility
+        http_client = httpx.Client(timeout=self.timeout)
+        async_http_client = httpx.AsyncClient(timeout=self.timeout)
         
         # Synchronous client
         self.client = AzureOpenAI(
             api_key=self.api_key,
             api_version=self.api_version,
             azure_endpoint=self.endpoint,
-            timeout=self.timeout
+            http_client=http_client
         )
         
         # Async client
@@ -154,7 +165,7 @@ class AIClient:
             api_key=self.api_key,
             api_version=self.api_version,
             azure_endpoint=self.endpoint,
-            timeout=self.timeout
+            http_client=async_http_client
         )
         
         print(f"[AIClient] Initialized Azure OpenAI client")
@@ -392,15 +403,19 @@ class AIClientDual:
         # Initialize separate clients for each model
         try:
             from openai import AzureOpenAI
+            import httpx
         except ImportError:
-            raise ImportError("openai package not installed. Run: pip install openai")
+            raise ImportError("openai and httpx packages not installed. Run: pip install openai httpx")
+        
+        # Create HTTP client with timeout
+        http_client = httpx.Client(timeout=self.timeout)
         
         # Vision client (GPT-4o)
         self.vision_client = AzureOpenAI(
             api_key=self.vision_api_key,
             api_version=self.api_version,
             azure_endpoint=self.vision_endpoint,
-            timeout=self.timeout
+            http_client=http_client
         )
         
         # Coding client (GPT-4.1)
@@ -408,7 +423,7 @@ class AIClientDual:
             api_key=self.coding_api_key,
             api_version=self.api_version,
             azure_endpoint=self.coding_endpoint,
-            timeout=self.timeout
+            http_client=http_client
         )
         
         print(f"[AIClientDual] Initialized dual-LLM client")
