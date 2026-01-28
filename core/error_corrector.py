@@ -236,6 +236,11 @@ class ErrorCorrector:
             lookup_col = error.column + 1
             print(f"    For INSERT: need cursor AFTER col {error.column}")
             print(f"    Target position: ({lookup_line}, {lookup_col})")
+        elif error.fix_type == "replace":
+            lookup_line = error.line
+            lookup_col = error.column + 1
+            print(f"    For REPLACE: need cursor AFTER col {error.column}")
+            print(f"    Target position: ({lookup_line}, {lookup_col})")
         else:
             lookup_line = error.line
             lookup_col = error.column
