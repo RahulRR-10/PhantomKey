@@ -16,7 +16,7 @@ import os
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from config import MOD_ALT, MOD_CONTROL, MOD_SHIFT, VK_C, VK_D, VK_K, VK_OEM_4, VK_OEM_6
+from config import MOD_ALT, MOD_CONTROL, MOD_SHIFT, VK_C, VK_D, VK_K, VK_OEM_4, VK_OEM_5, VK_OEM_6
 from core.hotkey_manager import HotkeyManager
 from core.touch_interrupt import TouchInterrupt
 
@@ -60,6 +60,7 @@ class ControlProtocol:
         self._on_deploy: Optional[Callable[[], None]] = None
         self._on_kill: Optional[Callable[[], None]] = None
         self._on_interrupt: Optional[Callable[[], None]] = None
+        self._on_error_correct: Optional[Callable[[], None]] = None
         
         # State
         self._running = False
@@ -102,6 +103,15 @@ class ControlProtocol:
         """
         self._on_interrupt = handler
     
+    def set_error_correct_handler(self, handler: Callable[[], None]) -> None:
+        """
+        Set the handler for Ctrl+Alt+\\ (error correction).
+        
+        Args:
+            handler: Function to call when Ctrl+Alt+\\ is pressed
+        """
+        self._on_error_correct = handler
+    
     def start(self) -> bool:
         """
         Start the control protocol (hotkeys and mouse monitor).
@@ -132,6 +142,13 @@ class ControlProtocol:
             MOD_CONTROL | MOD_SHIFT,
             VK_K,
             self._handle_kill
+        )
+        
+        self.hotkey_manager.register(
+            HotkeyManager.HOTKEY_ERROR_CORRECT,
+            MOD_CONTROL | MOD_ALT,
+            VK_OEM_5,  # '\\' key
+            self._handle_error_correct
         )
         
         # Start hotkey manager
@@ -237,6 +254,16 @@ class ControlProtocol:
                 self._on_interrupt()
             except Exception as e:
                 print(f"⚠ Error in interrupt handler: {e}")
+    
+    def _handle_error_correct(self) -> None:
+        """Internal handler for Ctrl+Alt+\\ (error correction)."""
+        print("🔧 Ctrl+Alt+\\: Error Correction triggered!")
+        
+        if self._on_error_correct is not None:
+            try:
+                self._on_error_correct()
+            except Exception as e:
+                print(f"⚠ Error in error correction handler: {e}")
     
     @property
     def running(self) -> bool:

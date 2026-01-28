@@ -70,3 +70,17 @@ WH_MOUSE_LL = 14
 WM_LBUTTONDOWN = 0x0201            # Left mouse button down
 WM_RBUTTONDOWN = 0x0204            # Right mouse button down
 WM_MBUTTONDOWN = 0x0207            # Middle mouse button down
+
+# ============================================================
+# Error Correction Pipeline Constants
+# ============================================================
+
+# Backslash key for Ctrl+Alt+\ hotkey
+VK_OEM_5 = 0xDC                    # '\' key (for error correction)
+
+# Additional keys for navigation
+VK_DELETE = 0x2E                   # Delete key
+
+# Error correction settings
+ERROR_CORRECTION_COUNTDOWN = 3     # Seconds before extraction
+ERROR_CORRECTION_PORT = 9222       # Chrome debugging port

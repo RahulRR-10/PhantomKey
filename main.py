@@ -7,6 +7,7 @@
 # Controls:
 #   Ctrl+Alt+[    - Capture screenshot (add to evidence)
 #   Ctrl+Alt+]    - Deploy AI solution (send to AI → inject code)
+#   Ctrl+Alt+\    - Error correction (extract → analyze → fix)
 #   Mouse Click   - Pause for manual typing
 #   Ctrl+Shift+K  - Kill switch (emergency stop)
 # ============================================================
@@ -25,6 +26,7 @@ from core.ghost_hand import GhostHand
 from core.stealth_capture import StealthPerception
 from core.context_brain import ContextBrain
 from core.control_protocol import ControlProtocol
+from core.error_corrector import ErrorCorrector
 from ai.api_client import AIClient
 from utils.cleanup import Cleanup, get_cleanup
 
@@ -38,6 +40,7 @@ class PhantomKey:
     - StealthPerception: Screen capture and evidence management
     - ContextBrain: AI integration and context management
     - ControlProtocol: Hotkeys and mouse interrupt handling
+    - ErrorCorrector: Error detection and correction pipeline
     
     Workflow:
     1. User presses Ctrl+Alt+[ to capture screenshots (evidence)
@@ -50,7 +53,8 @@ class PhantomKey:
     3. User types any keys → buffer content appears instead
     4. Mouse click pauses GhostHand for manual typing
     5. Ctrl+Alt+] resumes with new/continued solution
-    6. Ctrl+Shift+K kills everything
+    6. Ctrl+Alt+\\ extracts code, analyzes errors, and applies fixes
+    7. Ctrl+Shift+K kills everything
     """
     
     def __init__(self, debug: bool = False, selenium_driver=None, use_dual_llm: bool = False):
@@ -74,7 +78,7 @@ class PhantomKey:
         print("="*50)
         
         # 1. AI Client (from environment)
-        print("\n[1/5] Initializing AI Client...")
+        print("\n[1/6] Initializing AI Client...")
         try:
             self.ai_client = AIClient()
             print("  ✓ Azure OpenAI client ready")
@@ -87,17 +91,17 @@ class PhantomKey:
             raise
         
         # 2. Ghost Hand (keyboard interception)
-        print("\n[2/5] Initializing Ghost Hand...")
+        print("\n[2/6] Initializing Ghost Hand...")
         self.ghost_hand = GhostHand()
         print("  ✓ Ghost Hand ready")
         
         # 3. Stealth Perception (screen capture)
-        print("\n[3/5] Initializing Stealth Perception...")
+        print("\n[3/6] Initializing Stealth Perception...")
         self.perception = StealthPerception()
         print("  ✓ Stealth Perception ready")
         
         # 4. Context Brain (AI integration)
-        print("\n[4/5] Initializing Context Brain...")
+        print("\n[4/6] Initializing Context Brain...")
         self.brain = ContextBrain(
             ai_client=self.ai_client if not self.use_dual_llm else None,
             selenium_driver=self.selenium_driver,
@@ -114,10 +118,38 @@ class PhantomKey:
             print("  ℹ Web IDE cursor extraction disabled (no Selenium driver)")
         
         # 5. Control Protocol (hotkeys + mouse)
-        print("\n[5/5] Initializing Control Protocol...")
+        print("\n[5/6] Initializing Control Protocol...")
         self.control = ControlProtocol()
         self._wire_control_handlers()
         print("  ✓ Control Protocol ready")
+        
+        # 6. Error Corrector (error correction pipeline)
+        print("\n[6/6] Initializing Error Corrector...")
+        # Create separate AI client for error correction with GPT-5.2 Chat model
+        error_endpoint = os.getenv("AZURE_OPENAI_ENDPOINT_ERROR")
+        error_key = os.getenv("AZURE_OPENAI_API_KEY_ERROR")
+        error_deployment = os.getenv("AZURE_OPENAI_DEPLOYMENT_ERROR")
+        error_api_version = os.getenv("AZURE_OPENAI_API_VERSION_ERROR", "2024-12-01-preview")
+        
+        if error_endpoint and error_key and error_deployment:
+            error_ai_client = AIClient(
+                endpoint=error_endpoint,
+                api_key=error_key,
+                deployment_name=error_deployment,
+                api_version=error_api_version
+            )
+            print("  ✓ Using dedicated GPT-5.2 Chat model for error correction")
+        else:
+            # Fallback to main AI client if error-specific env vars not set
+            error_ai_client = self.ai_client
+            print("  ℹ Using main AI client for error correction")
+        
+        self.error_corrector = ErrorCorrector(
+            ai_client=error_ai_client,
+            port=9222,
+            countdown=3
+        )
+        print("  ✓ Error Corrector ready")
         
         # Setup cleanup
         self.cleanup = get_cleanup()
@@ -134,6 +166,7 @@ class PhantomKey:
         self.control.set_deploy_handler(self._on_deploy)
         self.control.set_kill_handler(self._on_kill)
         self.control.set_interrupt_handler(self._on_interrupt)
+        self.control.set_error_correct_handler(self._handle_error_correct)
     
     def _on_capture(self) -> None:
         """Handler for Ctrl+Alt+[: Capture screenshot."""
@@ -229,6 +262,18 @@ class PhantomKey:
         print("🖱 Mouse click detected - Ghost Hand paused")
         print("   Type manually, then press Ctrl+Alt+] to resume with AI")
     
+    def _handle_error_correct(self) -> None:
+        """Handle Ctrl+Alt+\\ - Run error correction pipeline."""
+        print("\n🔧 Error correction triggered!")
+        try:
+            result = self.error_corrector.run()
+            print(f"\n{'✓' if result.success else '✗'} {result.message}")
+        except Exception as e:
+            print(f"\n✗ Error correction failed: {e}")
+            if self.debug:
+                import traceback
+                traceback.print_exc()
+    
     def _on_kill(self) -> None:
         """Handler for Ctrl+Shift+K: Kill switch."""
         print("\n💀 KILL SWITCH ACTIVATED!")
@@ -267,8 +312,9 @@ class PhantomKey:
         print("✅ PHANTOMKEY IS NOW ACTIVE")
         print("="*50)
         print("\nControls:")
-        print("  Ctrl+Alt+[         → Capture screenshot")
-        print("  Ctrl+Alt+]         → Deploy AI solution")
+        print("  Ctrl+Alt+[    → Capture screenshot")
+        print("  Ctrl+Alt+]    → Deploy AI solution")
+        print("  Ctrl+Alt+\\    → Error correction (extract → analyze → fix)")
         print("  Mouse Click   → Pause for manual typing")
         print("  Ctrl+Shift+K  → Kill switch (exit)")
         print("\n" + "="*50)

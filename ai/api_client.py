@@ -162,6 +162,51 @@ class AIClient:
         print(f"  Deployment: {self.deployment}")
         print(f"  API Version: {self.api_version}")
     
+    def _get_token_params(self) -> dict:
+        """
+        Get the appropriate token parameter for the model.
+        Newer models (GPT-5.2, o1, etc.) use max_completion_tokens.
+        Older models use max_tokens.
+        
+        Returns:
+            Dictionary with either 'max_tokens' or 'max_completion_tokens'
+        """
+        # Check if this is a newer model that requires max_completion_tokens
+        newer_models = ['gpt-5', 'o1', '2024-12-01-preview']
+        deployment_lower = self.deployment.lower()
+        
+        uses_completion_tokens = any(model in deployment_lower for model in newer_models)
+        
+        if uses_completion_tokens:
+            return {'max_completion_tokens': self.max_tokens}
+        else:
+            return {'max_tokens': self.max_tokens}
+    
+    def _get_model_params(self) -> dict:
+        """
+        Get all API parameters appropriate for the model.
+        Newer models have different parameter requirements.
+        
+        Returns:
+            Dictionary with all model-specific parameters
+        """
+        params = {}
+        
+        # Check if this is a newer model
+        newer_models = ['gpt-5', 'o1', '2024-12-01-preview']
+        deployment_lower = self.deployment.lower()
+        is_newer_model = any(model in deployment_lower for model in newer_models)
+        
+        # Token parameter
+        if is_newer_model:
+            params['max_completion_tokens'] = self.max_tokens
+            # Newer models only support temperature=1 (default), so don't include it
+        else:
+            params['max_tokens'] = self.max_tokens
+            params['temperature'] = self.temperature
+        
+        return params
+    
     def generate_sync(self, messages: Any, sanitize: bool = True) -> str:
         """
         Synchronous code generation.
@@ -174,11 +219,11 @@ class AIClient:
             Generated code string
         """
         try:
+            model_params = self._get_model_params()
             response = self.client.chat.completions.create(  # pyright: ignore
                 model=self.deployment,
                 messages=messages,  # type: ignore
-                max_tokens=self.max_tokens,
-                temperature=self.temperature
+                **model_params
             )
             
             raw_output = response.choices[0].message.content or ""
@@ -203,11 +248,11 @@ class AIClient:
             Generated code string
         """
         try:
+            model_params = self._get_model_params()
             response = await self.async_client.chat.completions.create(  # pyright: ignore
                 model=self.deployment,
                 messages=messages,  # type: ignore
-                max_tokens=self.max_tokens,
-                temperature=self.temperature
+                **model_params
             )
             
             raw_output = response.choices[0].message.content or ""
@@ -232,12 +277,12 @@ class AIClient:
             Code chunks as they arrive
         """
         try:
+            model_params = self._get_model_params()
             stream = await self.async_client.chat.completions.create(  # pyright: ignore
                 model=self.deployment,
                 messages=messages,  # type: ignore
-                max_tokens=self.max_tokens,
-                temperature=self.temperature,
-                stream=True
+                stream=True,
+                **model_params
             )
             
             async for chunk in stream:
