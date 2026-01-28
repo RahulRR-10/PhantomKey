@@ -238,8 +238,13 @@ class ErrorCorrector:
             print(f"    Target position: ({lookup_line}, {lookup_col})")
         elif error.fix_type == "replace":
             lookup_line = error.line
-            lookup_col = error.column + 1
-            print(f"    For REPLACE: need cursor AFTER col {error.column}")
+            lookup_col = error.column + error.delete_count
+            print(f"    For REPLACE: need cursor AFTER last character (col {error.column} + {error.delete_count} chars)")
+            print(f"    Target position: ({lookup_line}, {lookup_col})")
+        elif error.fix_type == "delete":
+            lookup_line = error.line
+            lookup_col = error.column + error.delete_count
+            print(f"    For DELETE: need cursor AFTER last character (col {error.column} + {error.delete_count} chars)")
             print(f"    Target position: ({lookup_line}, {lookup_col})")
         else:
             lookup_line = error.line
