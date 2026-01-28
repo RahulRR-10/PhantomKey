@@ -16,7 +16,7 @@ from ai.api_client import AIClient
 from utils.input_injector import (
     send_virtual_key, send_unicode_char, send_backspace
 )
-from config import VK_HOME, VK_RIGHT, VK_CONTROL
+from config import VK_HOME, VK_RIGHT, VK_DOWN, VK_CONTROL
 
 
 @dataclass
@@ -115,6 +115,33 @@ class ErrorCorrector:
         print(f"  [OK] Mapped {total_keystrokes} keystroke positions")
         print(f"  [OK] Clean code: {len(clean_code)} chars")
         
+        # Print position map for debugging
+        print("\n  📊 Position Map (first 50 entries):")
+        print("  " + "="*58)
+        print(f"  {'(Line, Col)':<15} {'Keystrokes':<12} {'Character':<20}")
+        print("  " + "-"*58)
+        clean_lines = clean_code.split('\n')
+        count = 0
+        for (line, col), keystrokes in sorted(mapper.position_map.items()):
+            if count >= 50:
+                print(f"  ... (showing first 50 of {len(mapper.position_map)} entries)")
+                break
+            # Get the character at this position
+            if line <= len(clean_lines):
+                line_content = clean_lines[line - 1]
+                if col <= len(line_content):
+                    char = line_content[col - 1] if col > 0 else ''
+                    char_repr = repr(char) if char else '<start>'
+                elif col == len(line_content) + 1:
+                    char_repr = '<eol>'
+                else:
+                    char_repr = '<invalid>'
+            else:
+                char_repr = '<eof>'
+            print(f"  ({line:3d}, {col:3d})     {keystrokes:4d}         {char_repr}")
+            count += 1
+        print("  " + "="*58)
+        
         # ========================================
         # Stage 3: Analyze errors with GPT-4.1
         # ========================================
@@ -122,7 +149,8 @@ class ErrorCorrector:
         language = self._detect_language(clean_code, extraction.platform)
         print(f"  [OK] Detected language: {language}")
         
-        errors = self.analyzer.analyze(clean_code, language)
+        # Pass position map to analyzer for better error detection
+        errors = self.analyzer.analyze_with_position_map(clean_code, language, mapper.position_map)
         
         if not errors:
             return CorrectionResult(
@@ -175,22 +203,71 @@ class ErrorCorrector:
             indicator = ' ' * (error.column - 1) + '^'
             print(f"    Position:      {indicator}")
         
-        # Get base keystroke count to reach the error position
+        # Show position map entries for the target line
+        print(f"\n  🔍 Position Map for Line {error.line}:")
+        print("  " + "="*60)
+        line_positions = [
+            (col, ks) for (l, col), ks in mapper.position_map.items()
+            if l == error.line
+        ]
+        line_positions.sort()
+        
+        # Show positions around the target column
+        print(f"  {'Column':<10} {'Keystroke':<12} {'Character':<20}")
+        print("  " + "-"*60)
+        for col, ks in line_positions:
+            if col >= max(1, error.column - 5) and col <= error.column + 5:
+                char = target_line[col - 1] if col <= len(target_line) else '<eol>'
+                char_repr = repr(char) if char != '<eol>' else '<eol>'
+                marker = "  <-- TARGET" if col == error.column else ""
+                print(f"  {col:<10} {ks:<12} {char_repr:<20}{marker}")
+        print("  " + "="*60)
+        
+        # Get navigation plan to reach the error position
         # Note: Column N means cursor is BEFORE the Nth character
         # For insert: we want cursor AFTER the character, so use column+1
         # For delete/replace: we want cursor AT the character, so use column as-is
-        if error.fix_type == "insert":
-            keystroke_count = mapper.get_keystroke_count(error.line, error.column + 1)
-        else:
-            keystroke_count = mapper.get_keystroke_count(error.line, error.column)
+        print(f"\n  📍 Navigation Calculation:")
+        print(f"    Error type: {error.fix_type}")
+        print(f"    Reported position: Line {error.line}, Col {error.column}")
         
-        print(f"  [OK] Keystrokes from (1,1): {keystroke_count}")
+        if error.fix_type == "insert":
+            lookup_line = error.line
+            lookup_col = error.column + 1
+            print(f"    For INSERT: need cursor AFTER col {error.column}")
+            print(f"    Target position: ({lookup_line}, {lookup_col})")
+        else:
+            lookup_line = error.line
+            lookup_col = error.column
+            print(f"    For {error.fix_type.upper()}: need cursor AT col {error.column}")
+            print(f"    Target position: ({lookup_line}, {lookup_col})")
+        
+        # Get navigation plan
+        nav_plan = mapper.get_navigation_plan(lookup_line, lookup_col)
+        
+        # HARDCODED FIX: For INSERT, we're already positioned correctly after Home+Right
+        # The extra +1 in lookup_col causes one extra Right arrow - compensate here
+        if error.fix_type == "insert" and nav_plan['right_presses'] > 0:
+            nav_plan['right_presses'] -= 1
+            nav_plan['total_keystrokes'] -= 1
+        
+        print(f"\n  🗺️  Navigation Plan:")
+        print(f"    Step 1: Ctrl+Home (go to 1,1)")
+        print(f"    Step 2: Down Arrow x {nav_plan['down_presses']} (reach line {lookup_line})")
+        if nav_plan['use_home']:
+            print(f"    Step 3: Home key (jump to col {nav_plan['first_non_ws_col']} - first non-space)")
+            print(f"            Line has {nav_plan['first_non_ws_col'] - 1} leading spaces - skipped by Home")
+        else:
+            print(f"    Step 3: (no Home needed - line has no leading whitespace)")
+        print(f"    Step 4: Right Arrow x {nav_plan['right_presses']} (reach col {lookup_col})")
+        print(f"\n    Total keystrokes: {nav_plan['total_keystrokes']}")
+        print(f"  [OK] Navigation plan ready")
         
         # ========================================
         # Stage 5: Navigate and apply fix
         # ========================================
         print("\n[5/5] Applying fix...")
-        self._navigate_and_fix(keystroke_count, error)
+        self._navigate_and_fix_with_plan(nav_plan, error)
         
         return CorrectionResult(
             success=True,
@@ -199,60 +276,99 @@ class ErrorCorrector:
             message=f"Fixed: {error.description}"
         )
     
-    def _navigate_and_fix(self, keystroke_count: int, error: ErrorInfo) -> None:
+    def _navigate_and_fix_with_plan(self, nav_plan: dict, error: ErrorInfo) -> None:
         """
-        Navigate to error position and apply fix.
+        Navigate to error position using navigation plan and apply fix.
         
         Navigation Strategy:
         1. Ctrl+Home → go to (1,1) - start of document
-        2. Right Arrow × N → reach exact error position
-        3. Apply fix based on fix_type (insert/delete/replace)
+        2. Down Arrow × N → reach target line
+        3. Home key → jump to first non-whitespace character (skip leading spaces)
+        4. Right Arrow × M → reach exact column
+        5. Apply fix based on fix_type (insert/delete/replace)
         
         Args:
-            keystroke_count: Number of keystrokes from (1,1) to error position
+            nav_plan: Navigation plan from PositionMapper.get_navigation_plan()
             error: ErrorInfo object with fix instructions
         """
         # Step 1: Go to start of document
-        print("  > Pressing Ctrl+Home...")
+        print("  > Step 1: Pressing Ctrl+Home...")
         send_virtual_key(VK_CONTROL, press=True, release=False)
         send_virtual_key(VK_HOME, press=True, release=True)
         send_virtual_key(VK_CONTROL, press=False, release=True)
         time.sleep(0.1)
         
-        # Step 2: Navigate to error position
-        print(f"  > Pressing Right Arrow x {keystroke_count}...")
-        for i in range(keystroke_count):
-            send_virtual_key(VK_RIGHT)
-            time.sleep(0.01)  # Small delay for stability
-            
-            # Progress indicator for long navigation
-            if keystroke_count > 50 and i % 20 == 0 and i > 0:
-                print(f"    ... {i}/{keystroke_count}")
+        # Step 2: Navigate to target line with Down arrows
+        if nav_plan['down_presses'] > 0:
+            print(f"  > Step 2: Pressing Down Arrow x {nav_plan['down_presses']}...")
+            for i in range(nav_plan['down_presses']):
+                send_virtual_key(VK_DOWN)
+                time.sleep(0.01)
+            time.sleep(0.1)
+        else:
+            print("  > Step 2: (already on line 1)")
+        
+        # Step 3: Use Home key to skip leading whitespace
+        if nav_plan['use_home']:
+            print(f"  > Step 3: Pressing Home (jump to first non-space)...")
+            send_virtual_key(VK_HOME)
+            time.sleep(0.1)
+        else:
+            print("  > Step 3: (no Home needed)")
+        
+        # Step 4: Navigate to exact column with Right arrows
+        if nav_plan['right_presses'] > 0:
+            print(f"  > Step 4: Pressing Right Arrow x {nav_plan['right_presses']}...")
+            for i in range(nav_plan['right_presses']):
+                send_virtual_key(VK_RIGHT)
+                time.sleep(0.01)
+                
+                # Progress indicator for long navigation
+                if nav_plan['right_presses'] > 50 and i % 20 == 0 and i > 0:
+                    print(f"    ... {i}/{nav_plan['right_presses']}")
+            time.sleep(0.1)
+        else:
+            print("  > Step 4: (already at target column)")
         
         time.sleep(0.1)
         
-        # Step 3: Apply fix based on type
+        # Ensure window focus with a small click or pause
+        print("\\n  ⏸️  Pausing for window focus (1 second)...")
+        time.sleep(1.0)
+        
+        # Step 5: Apply fix based on type
+        print(f"\\n  🔧 Applying Fix:")
         if error.fix_type == "insert":
             # For insert: cursor should be AFTER the position specified
-            # Navigate to the character position, cursor ends up after it
-            print(f"  > Inserting: '{error.fix_content}'")
-            for char in error.fix_content:
-                send_unicode_char(char)
-                time.sleep(0.02)
+            print(f"    Fix type: INSERT")
+            print(f"    Content to insert: '{error.fix_content}'")
+            print(f"    Character by character:")
+            for i, char in enumerate(error.fix_content):
+                print(f"      [{i+1}] Sending: {repr(char)}")
+                result = send_unicode_char(char)
+                if not result:
+                    print(f"        ⚠️  WARNING: send_unicode_char returned False")
+                time.sleep(0.03)
+            print(f"    ✓ Inserted {len(error.fix_content)} character(s)")
                 
         elif error.fix_type == "delete":
             # Delete specified number of characters
-            print(f"  > Deleting {error.delete_count} char(s)")
+            print(f"    Fix type: DELETE")
+            print(f"    Characters to delete: {error.delete_count}")
             send_backspace(error.delete_count)
+            print(f"    ✓ Deleted {error.delete_count} character(s)")
                 
         elif error.fix_type == "replace":
             # Delete old content and insert new content
-            print(f"  > Replacing {error.delete_count} char(s) with '{error.fix_content}'")
+            print(f"    Fix type: REPLACE")
+            print(f"    Deleting: {error.delete_count} char(s)")
             send_backspace(error.delete_count)
             time.sleep(0.05)
+            print(f"    Inserting: '{error.fix_content}'")
             for char in error.fix_content:
                 send_unicode_char(char)
-                time.sleep(0.02)
+                time.sleep(0.03)
+            print(f"    ✓ Replaced {error.delete_count} with {len(error.fix_content)} character(s)")
         
         print("  [OK] Fix applied!")
     

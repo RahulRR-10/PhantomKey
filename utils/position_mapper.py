@@ -248,6 +248,71 @@ class PositionMapper:
             'tab_markers': self.marked_code.count('[TAB]'),
             'newline_markers': self.marked_code.count('[NEWLINE]'),
         }
+    
+    def get_navigation_plan(self, line: int, column: int) -> dict:
+        """
+        Get navigation plan to reach (line, column) from (1,1).
+        
+        Returns a plan that uses Home key to skip leading whitespace efficiently.
+        
+        Strategy:
+        1. Navigate to target line using Down arrow
+        2. Use Home key to jump to first non-whitespace character (skips all leading spaces/tabs)
+        3. Use position map to calculate remaining Right arrows from first non-ws char to target column
+        
+        Args:
+            line: 1-indexed line number
+            column: 1-indexed column number
+            
+        Returns:
+            Dictionary with navigation plan:
+            {
+                'down_presses': int,  # Number of Down arrows to reach line
+                'use_home': bool,     # Whether to press Home key
+                'first_non_ws_col': int,  # Column of first non-whitespace character
+                'right_presses': int,  # Number of Right arrows after Home
+                'total_keystrokes': int  # Total navigation keystrokes
+            }
+        """
+        lines = self.clean_code.split('\n')
+        
+        if line > len(lines):
+            line = len(lines)
+        
+        line_content = lines[line - 1]
+        
+        # Find first non-whitespace character on target line
+        first_non_ws_col = len(line_content) - len(line_content.lstrip()) + 1
+        
+        # Determine if we need Home key
+        use_home = (line > 1 and first_non_ws_col > 1)
+        
+        # Calculate navigation
+        down_presses = line - 1
+        
+        if use_home:
+            # After Down arrows, press Home to jump to first non-ws
+            # Then calculate Right arrows from first_non_ws_col to target column
+            if column >= first_non_ws_col:
+                right_presses = column - first_non_ws_col
+            else:
+                # Target is within leading whitespace - need to navigate there manually
+                # This is rare, but use position map directly
+                right_presses = self.get_keystroke_count(line, column) - self.get_keystroke_count(line, 1)
+        else:
+            # Line 1 or no leading whitespace - use position map for Right arrows
+            right_presses = column - 1
+        
+        total_keystrokes = down_presses + (1 if use_home else 0) + right_presses
+        
+        return {
+            'down_presses': down_presses,
+            'use_home': use_home,
+            'first_non_ws_col': first_non_ws_col,
+            'right_presses': right_presses,
+            'total_keystrokes': total_keystrokes,
+            'line_content': line_content
+        }
 
 
 # ============================================================

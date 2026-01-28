@@ -171,6 +171,49 @@ class ErrorAnalyzer:
             print(f"[ErrorAnalyzer] ✗ Analysis failed: {e}")
             return []
     
+    def analyze_with_position_map(
+        self, 
+        code: str, 
+        language: str = "cpp",
+        position_map: dict = None
+    ) -> List[ErrorInfo]:
+        """
+        Analyze code with position map for enhanced accuracy.
+        
+        This enhanced version provides GPT with the position map
+        so it can see exactly which line and column each character is at.
+        This helps GPT provide more accurate line/column numbers.
+        
+        Args:
+            code: Clean code (not marked)
+            language: Programming language
+            position_map: Dictionary mapping (line, col) -> keystroke_count
+            
+        Returns:
+            List of ErrorInfo objects sorted by priority
+        """
+        try:
+            # Build enhanced messages with position map
+            messages = self._build_messages_with_map(code, language, position_map)
+            
+            # Call GPT
+            print(f"[ErrorAnalyzer] Analyzing {language} code with position map ({len(code)} chars)...")
+            response = self.client.generate_sync(messages, sanitize=False)
+            
+            # Parse response
+            errors = self._parse_response(response)
+            
+            if errors:
+                print(f"[ErrorAnalyzer] ✓ Found {len(errors)} error(s)")
+            else:
+                print(f"[ErrorAnalyzer] ✓ No errors detected")
+            
+            return errors
+            
+        except Exception as e:
+            print(f"[ErrorAnalyzer] ✗ Analysis failed: {e}")
+            return []
+    
     def _build_messages(self, code: str, language: str) -> List[dict]:
         """
         Build messages for GPT API call.
@@ -193,6 +236,65 @@ class ErrorAnalyzer:
             {
                 "role": "user", 
                 "content": f"Analyze this {language} code for errors:\n\n```{language}\n{code}\n```"
+            }
+        ]
+    
+    def _build_messages_with_map(
+        self, 
+        code: str, 
+        language: str,
+        position_map: dict
+    ) -> List[dict]:
+        """
+        Build messages with position map for enhanced accuracy.
+        
+        Provides GPT with both the code and a line-by-line breakdown
+        showing character positions, which helps GPT report accurate
+        line and column numbers.
+        
+        Args:
+            code: Code to analyze
+            language: Programming language
+            position_map: Dictionary mapping (line, col) -> keystroke_count
+            
+        Returns:
+            List of message dictionaries for GPT API
+        """
+        # Build line-by-line breakdown
+        lines = code.split('\n')
+        breakdown = "\n=== LINE-BY-LINE BREAKDOWN ===\n"
+        
+        for line_num, line_content in enumerate(lines, 1):
+            breakdown += f"\nLine {line_num}: {repr(line_content)}\n"
+            breakdown += "  Position map: "
+            positions_on_line = [
+                (col, ks) for (l, col), ks in position_map.items() 
+                if l == line_num
+            ]
+            positions_on_line.sort()
+            if positions_on_line:
+                breakdown += ", ".join(
+                    f"col {col}=keystroke {ks}" 
+                    for col, ks in positions_on_line[:10]  # Limit to first 10
+                )
+                if len(positions_on_line) > 10:
+                    breakdown += " ..."
+            breakdown += "\n"
+        
+        breakdown += "\n=== REMEMBER ===\n"
+        breakdown += "- Cursor always starts at (1,1)\n"
+        breakdown += "- Line and column numbers are 1-indexed\n"
+        breakdown += "- Use the position map above to verify your line/column numbers\n"
+        breakdown += "- Count characters carefully including ALL spaces\n"
+        
+        return [
+            {
+                "role": "system",
+                "content": ERROR_ANALYSIS_SYSTEM_PROMPT
+            },
+            {
+                "role": "user",
+                "content": f"Analyze this {language} code for errors.\n\n{breakdown}\n\n```{language}\n{code}\n```"
             }
         ]
     
