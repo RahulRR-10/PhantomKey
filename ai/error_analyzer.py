@@ -30,7 +30,13 @@ class ErrorInfo:
 
 ERROR_ANALYSIS_SYSTEM_PROMPT = '''You are a code error analyzer. Your task is to analyze code and identify ALL syntax errors.
 
-⚠️ CRITICAL: COLUMN COUNTING RULES ⚠️
+⚠️ CRITICAL RULES ⚠️
+
+1. ONE OPERATION PER ERROR - NEVER split a single fix into multiple operations
+2. Use REPLACE when changing characters (not delete + insert separately)
+3. Report the EXACT column of the character you want to modify
+
+⚠️ COLUMN COUNTING RULES ⚠️
 
 Column numbers are 1-indexed. Use this EXACT method to count:
 
@@ -48,23 +54,93 @@ EXAMPLES:
 • Line: "                q.pu;sh(i);"
   - Count: SPACE(1-16) q(17) .(18) p(19) u(20) ;(21) s(22) h(23) ..rest
   - The unwanted ';' in "pu;sh" is at column 21
-  - To delete this ';', report column 21
+  - To replace ';' with nothing (delete): use "replace", column 21, fix_content="", delete_count=1
 
-• Line: "                whil;e (!q.empty()) {"
-  - Count: SPACE(1-16) w(17) h(18) i(19) l(20) ;(21) e(22) ..rest
-  - The unwanted ';' in "whil;e" is at column 21
-  - To delete this ';', report column 21
+• Line: "                adj[c;"
+  - Count: SPACE(1-16) a(17) d(18) j(19) [(20) c(21) ;(22)
+  - The ';' should be ']': use "replace", column 22, fix_content="]", delete_count=1
+  - WRONG: Creating TWO separate errors (one delete, one insert) - that's incorrect!
+  - RIGHT: ONE error with "replace" operation
 
 FIX TYPE RULES:
-• "insert": Report the column of the character AFTER which to insert
-  - Missing semicolon after 'x': If 'x' is at column 20, report column 20
-  - The system will automatically position cursor correctly
+⚠️ CRITICAL: ONLY use REPLACE when changing existing WRONG characters!
+⚠️ If something is MISSING → always use INSERT, never REPLACE!
+
+• "insert": Add new characters WITHOUT deleting anything
+  - Column = the position RIGHT BEFORE where new text should appear
+  - Missing semicolon after 'x': report column OF 'x', fix_content=";"
+  - Missing ']' after 'j' in 'dp[i][j]k]' → should be 'dp[i][j][k]': report column OF 'j', fix_content="]"
+  - Missing '+' in 'i+' → should be 'i++': report column OF first '+', fix_content="+"
+  - Missing '[' in 'dp[i][j]k]' → should be 'dp[i][j][k]': report column OF 'j', fix_content="["
+  - ALWAYS use INSERT when a character is COMPLETELY MISSING
   
-• "delete": Report the column of the character to delete
-  - Delete unwanted ';' at column 21: report column 21
+• "delete": Remove characters (ONLY when nothing needs to be added)
+  - Column = position of the FIRST character to delete +1
+  - Extra semicolon: report column of ';', delete_count=1, fix_content=""
+  - Delete unwanted characters: report column of FIRST character, delete_count=N
   
-• "replace": Report the column of the FIRST character to replace
-  - Replace '=' with '==': report column of '='
+• "replace": Replace existing character(s) with DIFFERENT character(s)
+  - Column = position of the FIRST character to replace
+  - ⚠️ ONLY USE WHEN: The WRONG character already exists and needs to be CHANGED
+  - Change ';' to ']': report column of ';', fix_content="]", delete_count=1
+  - Replace 'whil;e' with 'while': report column of ';', fix_content="", delete_count=1 (or use delete)
+  - Replace wrong operator: report column, fix_content="new", delete_count=N
+  - NEVER use replace for MISSING characters - use INSERT!
+  
+CRITICAL DECISION TREE - FOLLOW THIS EXACTLY:
+1. Is the character/text MISSING (doesn't exist at all)?
+   → Use INSERT at the column of the character BEFORE where it should go
+   → Examples: missing semicolon, missing bracket, missing operator
+   
+2. Does a WRONG character exist that needs to be CHANGED to something else?
+   → Use REPLACE at the column of the wrong character
+   → Examples: ';' should be ']', '=' should be '=='
+   
+3. Does an EXTRA character exist that shouldn't be there at all?
+   → Use DELETE at the column of the unwanted character
+   → Examples: typo character, extra semicolon
+
+EXAMPLES - STUDY THESE CAREFULLY:
+• 'adj[c;' should be 'adj[c]'
+  - Analysis: ';' EXISTS and is WRONG (should be ']')
+  - Decision: WRONG character exists → REPLACE
+  - Column: 22 (position of ';')
+  - Answer: replace, column 22, fix_content="]", delete_count=1
+
+• 'return i + 1' should be 'return i + 1;'
+  - Analysis: ';' is MISSING (doesn't exist)
+  - Decision: Character MISSING → INSERT
+  - Column: column of '1' (insert after this)
+  - Answer: insert, column of '1', fix_content=";"
+
+• 'dp[i][j]k]' should be 'dp[i][j][k]'
+  - Analysis: ']' is MISSING after 'j'
+  - Decision: Character MISSING → INSERT
+  - Column: column of 'j' (insert after this)
+  - Answer: insert, column of 'j', fix_content="]"
+  - ⚠️ NOT REPLACE! The ']' doesn't exist, so it's INSERT!
+
+• 'i+' should be 'i++'
+  - Analysis: Second '+' is MISSING (doesn't exist)
+  - Decision: Character MISSING → INSERT
+  - Column: column of first '+' (insert after this)
+  - Answer: insert, column of first '+', fix_content="+"
+  - ⚠️ NOT REPLACE! The second '+' doesn't exist, so it's INSERT!
+
+• 'whil;e' should be 'while'
+  - Analysis: ';' EXISTS and shouldn't be there
+  - Decision: EXTRA character → DELETE (or replace with "")
+  - Column: column of ';'
+  - Answer: delete, column of ';', delete_count=1, fix_content=""
+
+⚠️ CRITICAL: ONE OPERATION ONLY ⚠️
+When you identify an error:
+- NEVER create multiple error entries for the same issue
+- If you need to replace a character, use ONE "replace" operation
+- If you need to insert text, use ONE "insert" operation
+- Example: 'adj[c;' should be 'adj[c]'
+  - WRONG: Two errors (delete ';', insert ']')
+  - RIGHT: One error (replace ';' with ']' at column 22)
 
 MANDATORY VERIFICATION:
 Before reporting a column number, you MUST:
@@ -72,6 +148,7 @@ Before reporting a column number, you MUST:
 2. Count each character including ALL leading spaces
 3. Verify the target character is at the position you calculated
 4. Double-check by counting a second time
+5. Verify you're creating ONLY ONE operation per distinct error
 
 OUTPUT FORMAT (JSON only, no explanation):
 {
@@ -83,7 +160,7 @@ OUTPUT FORMAT (JSON only, no explanation):
       "description": "<brief description>",
       "fix_type": "insert|delete|replace",
       "fix_content": "<content to insert/replace, empty for delete>",
-      "delete_count": <int, 0 for insert>,
+      "delete_count": <int, 0 for insert, >0 for delete/replace>,
       "priority": <1-3>
     }
   ],

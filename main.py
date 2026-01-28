@@ -125,8 +125,27 @@ class PhantomKey:
         
         # 6. Error Corrector (error correction pipeline)
         print("\n[6/6] Initializing Error Corrector...")
+        # Create separate AI client for error correction with GPT-5.2 Chat model
+        error_endpoint = os.getenv("AZURE_OPENAI_ENDPOINT_ERROR")
+        error_key = os.getenv("AZURE_OPENAI_API_KEY_ERROR")
+        error_deployment = os.getenv("AZURE_OPENAI_DEPLOYMENT_ERROR")
+        error_api_version = os.getenv("AZURE_OPENAI_API_VERSION_ERROR", "2024-12-01-preview")
+        
+        if error_endpoint and error_key and error_deployment:
+            error_ai_client = AIClient(
+                endpoint=error_endpoint,
+                api_key=error_key,
+                deployment_name=error_deployment,
+                api_version=error_api_version
+            )
+            print("  ✓ Using dedicated GPT-5.2 Chat model for error correction")
+        else:
+            # Fallback to main AI client if error-specific env vars not set
+            error_ai_client = self.ai_client
+            print("  ℹ Using main AI client for error correction")
+        
         self.error_corrector = ErrorCorrector(
-            ai_client=self.ai_client,
+            ai_client=error_ai_client,
             port=9222,
             countdown=3
         )

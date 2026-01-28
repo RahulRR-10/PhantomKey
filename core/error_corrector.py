@@ -245,12 +245,6 @@ class ErrorCorrector:
         # Get navigation plan
         nav_plan = mapper.get_navigation_plan(lookup_line, lookup_col)
         
-        # HARDCODED FIX: For INSERT, we're already positioned correctly after Home+Right
-        # The extra +1 in lookup_col causes one extra Right arrow - compensate here
-        if error.fix_type == "insert" and nav_plan['right_presses'] > 0:
-            nav_plan['right_presses'] -= 1
-            nav_plan['total_keystrokes'] -= 1
-        
         print(f"\n  🗺️  Navigation Plan:")
         print(f"    Step 1: Ctrl+Home (go to 1,1)")
         print(f"    Step 2: Down Arrow x {nav_plan['down_presses']} (reach line {lookup_line})")
