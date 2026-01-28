@@ -28,7 +28,20 @@ class ErrorInfo:
 # System Prompt for Error Analysis
 # ============================================================
 
-ERROR_ANALYSIS_SYSTEM_PROMPT = '''You are a code error analyzer. Your task is to analyze code and identify ALL syntax errors.
+ERROR_ANALYSIS_SYSTEM_PROMPT = '''You are a code error analyzer. Your task is to analyze code and identify syntax errors.
+
+⚠️ IDE MODE DETECTION ⚠️
+
+The user will specify if this is a SMART IDE or DUMB EDITOR:
+
+**SMART IDE (VS Code, IntelliJ, PyCharm, LeetCode, etc.):**
+- ONLY report REAL code issues: syntax errors, type errors, logical bugs, undefined behavior, lifetime/memory issues, algorithmic issues, missing edge cases
+- DO NOT suggest: adding/removing #include headers, adding "using namespace std;", changing main signatures, compiler flags, trivial boilerplate
+- These IDEs have their own linters and auto-complete that handle imports/headers
+
+**DUMB EDITOR (Notepad, basic textarea):**
+- Report ALL errors including missing headers, namespace issues, etc.
+- User has no auto-complete or IDE assistance
 
 ⚠️ CRITICAL RULES ⚠️
 
@@ -208,7 +221,7 @@ class ErrorAnalyzer:
         """
         self.client = ai_client
     
-    def analyze(self, code: str, language: str = "cpp") -> List[ErrorInfo]:
+    def analyze(self, code: str, language: str = "cpp", ide_mode: str = "SMART") -> List[ErrorInfo]:
         """
         Analyze code and return list of errors.
         
@@ -221,6 +234,7 @@ class ErrorAnalyzer:
         Args:
             code: Clean code (not marked - no [SPACE][TAB][NEWLINE])
             language: Programming language (cpp, java, python, javascript, etc.)
+            ide_mode: "SMART" for modern IDEs (VS Code, IntelliJ, etc.) or "DUMB" for Notepad
             
         Returns:
             List of ErrorInfo objects sorted by priority (highest first)
@@ -228,7 +242,7 @@ class ErrorAnalyzer:
         """
         try:
             # Build messages for GPT
-            messages = self._build_messages(code, language)
+            messages = self._build_messages(code, language, ide_mode)
             
             # Call GPT (synchronous, no sanitization - we need raw JSON)
             print(f"[ErrorAnalyzer] Analyzing {language} code ({len(code)} chars)...")
@@ -252,7 +266,8 @@ class ErrorAnalyzer:
         self, 
         code: str, 
         language: str = "cpp",
-        position_map: dict = None
+        position_map: dict = None,
+        ide_mode: str = "SMART"
     ) -> List[ErrorInfo]:
         """
         Analyze code with position map for enhanced accuracy.
@@ -265,13 +280,14 @@ class ErrorAnalyzer:
             code: Clean code (not marked)
             language: Programming language
             position_map: Dictionary mapping (line, col) -> keystroke_count
+            ide_mode: "SMART" for modern IDEs or "DUMB" for Notepad
             
         Returns:
             List of ErrorInfo objects sorted by priority
         """
         try:
             # Build enhanced messages with position map
-            messages = self._build_messages_with_map(code, language, position_map)
+            messages = self._build_messages_with_map(code, language, position_map, ide_mode)
             
             # Call GPT
             print(f"[ErrorAnalyzer] Analyzing {language} code with position map ({len(code)} chars)...")
@@ -291,7 +307,7 @@ class ErrorAnalyzer:
             print(f"[ErrorAnalyzer] ✗ Analysis failed: {e}")
             return []
     
-    def _build_messages(self, code: str, language: str) -> List[dict]:
+    def _build_messages(self, code: str, language: str, ide_mode: str = "SMART") -> List[dict]:
         """
         Build messages for GPT API call.
         
@@ -301,10 +317,13 @@ class ErrorAnalyzer:
         Args:
             code: Code to analyze
             language: Programming language
+            ide_mode: "SMART" or "DUMB" IDE mode
             
         Returns:
             List of message dictionaries for GPT API
         """
+        user_content = f"IDE Mode: {ide_mode}\n\nAnalyze this {language} code for errors:\n\n```{language}\n{code}\n```"
+        
         return [
             {
                 "role": "system",
@@ -312,7 +331,7 @@ class ErrorAnalyzer:
             },
             {
                 "role": "user", 
-                "content": f"Analyze this {language} code for errors:\n\n```{language}\n{code}\n```"
+                "content": user_content
             }
         ]
     
@@ -320,7 +339,8 @@ class ErrorAnalyzer:
         self, 
         code: str, 
         language: str,
-        position_map: dict
+        position_map: dict,
+        ide_mode: str = "SMART"
     ) -> List[dict]:
         """
         Build messages with position map for enhanced accuracy.
@@ -333,6 +353,7 @@ class ErrorAnalyzer:
             code: Code to analyze
             language: Programming language
             position_map: Dictionary mapping (line, col) -> keystroke_count
+            ide_mode: "SMART" or "DUMB" IDE mode
             
         Returns:
             List of message dictionaries for GPT API
@@ -371,7 +392,7 @@ class ErrorAnalyzer:
             },
             {
                 "role": "user",
-                "content": f"Analyze this {language} code for errors.\n\n{breakdown}\n\n```{language}\n{code}\n```"
+                "content": f"IDE Mode: {ide_mode}\n\nAnalyze this {language} code for errors.\n\n{breakdown}\n\n```{language}\n{code}\n```"
             }
         ]
     
@@ -455,7 +476,8 @@ class ErrorAnalyzer:
         self, 
         code: str, 
         language: str = "cpp",
-        context: Optional[str] = None
+        context: Optional[str] = None,
+        ide_mode: str = "SMART"
     ) -> List[ErrorInfo]:
         """
         Analyze code with additional context.
@@ -467,6 +489,7 @@ class ErrorAnalyzer:
             code: Code to analyze
             language: Programming language
             context: Additional context for analysis
+            ide_mode: "SMART" or "DUMB" IDE mode
             
         Returns:
             List of ErrorInfo objects
@@ -479,7 +502,7 @@ class ErrorAnalyzer:
         ]
         
         # Build user message with context
-        user_content = f"Analyze this {language} code for errors:\n\n"
+        user_content = f"IDE Mode: {ide_mode}\n\nAnalyze this {language} code for errors:\n\n"
         if context:
             user_content += f"Context: {context}\n\n"
         user_content += f"```{language}\n{code}\n```"

@@ -16,7 +16,7 @@ from ai.api_client import AIClient
 from utils.input_injector import (
     send_virtual_key, send_unicode_char, send_backspace
 )
-from config import VK_HOME, VK_RIGHT, VK_DOWN, VK_CONTROL
+from config import VK_HOME, VK_RIGHT, VK_DOWN, VK_CONTROL, VK_RETURN
 
 
 @dataclass
@@ -149,8 +149,12 @@ class ErrorCorrector:
         language = self._detect_language(clean_code, extraction.platform)
         print(f"  [OK] Detected language: {language}")
         
-        # Pass position map to analyzer for better error detection
-        errors = self.analyzer.analyze_with_position_map(clean_code, language, mapper.position_map)
+        # Detect IDE mode - all coding platforms are SMART IDEs
+        ide_mode = self._detect_ide_mode(extraction.platform)
+        print(f"  [OK] IDE Mode: {ide_mode}")
+        
+        # Pass position map and IDE mode to analyzer for better error detection
+        errors = self.analyzer.analyze_with_position_map(clean_code, language, mapper.position_map, ide_mode)
         
         if not errors:
             return CorrectionResult(
@@ -233,8 +237,17 @@ class ErrorCorrector:
         
         if error.fix_type == "insert":
             lookup_line = error.line
-            lookup_col = error.column + 1
-            print(f"    For INSERT: need cursor AFTER col {error.column}")
+            # Smart INSERT logic:
+            # - If content ENDS with newline, stay AT position (no +1)
+            #   Example: "int capacity;\n" - type at current position, Enter will create new line
+            # - Otherwise, go AFTER position (+1)
+            #   Example: "\n            int curr = 0;" or ";" - position after character first
+            if error.fix_content.endswith('\n'):
+                lookup_col = error.column
+                print(f"    For INSERT (ends with newline): need cursor AT col {error.column}")
+            else:
+                lookup_col = error.column + 1
+                print(f"    For INSERT: need cursor AFTER col {error.column}")
             print(f"    Target position: ({lookup_line}, {lookup_col})")
         elif error.fix_type == "replace":
             lookup_line = error.line
@@ -271,7 +284,25 @@ class ErrorCorrector:
         # Stage 5: Navigate and apply fix
         # ========================================
         print("\n[5/5] Applying fix...")
-        self._navigate_and_fix_with_plan(nav_plan, error)
+        
+        # Calculate actual keystroke count for delete/replace operations
+        # This accounts for tabs (which are 1 keystroke but may represent multiple columns)
+        actual_backspace_count = error.delete_count
+        if error.fix_type in ["delete", "replace"]:
+            # Calculate keystrokes between start and end positions
+            start_pos = (error.line, error.column)
+            end_pos = (error.line, error.column + error.delete_count)
+            
+            if start_pos in mapper.position_map and end_pos in mapper.position_map:
+                start_keystrokes = mapper.position_map[start_pos]
+                end_keystrokes = mapper.position_map[end_pos]
+                actual_backspace_count = end_keystrokes - start_keystrokes
+                print(f"  📊 Backspace calculation:")
+                print(f"    Start: ({error.line}, {error.column}) = keystroke {start_keystrokes}")
+                print(f"    End: ({error.line}, {error.column + error.delete_count}) = keystroke {end_keystrokes}")
+                print(f"    Backspaces needed: {actual_backspace_count}")
+        
+        self._navigate_and_fix_with_plan(nav_plan, error, actual_backspace_count)
         
         return CorrectionResult(
             success=True,
@@ -280,7 +311,7 @@ class ErrorCorrector:
             message=f"Fixed: {error.description}"
         )
     
-    def _navigate_and_fix_with_plan(self, nav_plan: dict, error: ErrorInfo) -> None:
+    def _navigate_and_fix_with_plan(self, nav_plan: dict, error: ErrorInfo, actual_backspace_count: int = None) -> None:
         """
         Navigate to error position using navigation plan and apply fix.
         
@@ -294,6 +325,7 @@ class ErrorCorrector:
         Args:
             nav_plan: Navigation plan from PositionMapper.get_navigation_plan()
             error: ErrorInfo object with fix instructions
+            actual_backspace_count: Actual number of backspaces needed (accounts for tabs)
         """
         # Step 1: Go to start of document
         print("  > Step 1: Pressing Ctrl+Home...")
@@ -347,32 +379,74 @@ class ErrorCorrector:
             print(f"    Fix type: INSERT")
             print(f"    Content to insert: '{error.fix_content}'")
             print(f"    Character by character:")
-            for i, char in enumerate(error.fix_content):
+            i = 0
+            content_len = len(error.fix_content)
+            while i < content_len:
+                char = error.fix_content[i]
                 print(f"      [{i+1}] Sending: {repr(char)}")
-                result = send_unicode_char(char)
-                if not result:
-                    print(f"        ⚠️  WARNING: send_unicode_char returned False")
-                time.sleep(0.03)
-            print(f"    ✓ Inserted {len(error.fix_content)} character(s)")
+                
+                if char == '\n':
+                    # Send Enter key instead of newline character
+                    print(f"        → Sending Enter key")
+                    send_virtual_key(VK_RETURN)
+                    time.sleep(0.05)
+                    
+                    # Skip following spaces/tabs (auto-indent handles them)
+                    j = i + 1
+                    skipped_count = 0
+                    while j < content_len and error.fix_content[j] in ' \t':
+                        skipped_count += 1
+                        j += 1
+                    if skipped_count > 0:
+                        print(f"        → Skipping {skipped_count} space/tab chars (auto-indent)")
+                        i = j - 1  # Will be incremented at end of loop
+                else:
+                    result = send_unicode_char(char)
+                    if not result:
+                        print(f"        ⚠️  WARNING: send_unicode_char returned False")
+                    time.sleep(0.03)
+                
+                i += 1
+            print(f"    ✓ Inserted content")
                 
         elif error.fix_type == "delete":
             # Delete specified number of characters
+            backspace_count = actual_backspace_count if actual_backspace_count is not None else error.delete_count
             print(f"    Fix type: DELETE")
-            print(f"    Characters to delete: {error.delete_count}")
-            send_backspace(error.delete_count)
-            print(f"    ✓ Deleted {error.delete_count} character(s)")
+            print(f"    Characters to delete: {backspace_count}")
+            send_backspace(backspace_count)
+            print(f"    ✓ Deleted {backspace_count} character(s)")
                 
         elif error.fix_type == "replace":
             # Delete old content and insert new content
+            backspace_count = actual_backspace_count if actual_backspace_count is not None else error.delete_count
             print(f"    Fix type: REPLACE")
-            print(f"    Deleting: {error.delete_count} char(s)")
-            send_backspace(error.delete_count)
+            print(f"    Deleting: {backspace_count} char(s)")
+            send_backspace(backspace_count)
             time.sleep(0.05)
             print(f"    Inserting: '{error.fix_content}'")
-            for char in error.fix_content:
-                send_unicode_char(char)
-                time.sleep(0.03)
-            print(f"    ✓ Replaced {error.delete_count} with {len(error.fix_content)} character(s)")
+            
+            i = 0
+            content_len = len(error.fix_content)
+            while i < content_len:
+                char = error.fix_content[i]
+                
+                if char == '\n':
+                    # Send Enter key instead of newline character
+                    send_virtual_key(VK_RETURN)
+                    time.sleep(0.05)
+                    
+                    # Skip following spaces/tabs (auto-indent handles them)
+                    j = i + 1
+                    while j < content_len and error.fix_content[j] in ' \t':
+                        j += 1
+                    i = j - 1  # Will be incremented at end of loop
+                else:
+                    send_unicode_char(char)
+                    time.sleep(0.03)
+                
+                i += 1
+            print(f"    ✓ Replaced content")
         
         print("  [OK] Fix applied!")
     
@@ -415,6 +489,49 @@ class ErrorCorrector:
         
         # Default fallback
         return 'cpp'
+    
+    def _detect_ide_mode(self, platform: str) -> str:
+        """
+        Detect IDE mode based on platform.
+        
+        Smart IDEs have syntax highlighting, auto-complete, and linters.
+        They don't need suggestions about headers, using namespace, etc.
+        
+        Dumb editors (like Notepad) need all suggestions including imports.
+        
+        Args:
+            platform: Platform name (leetcode, geeksforgeeks, notepad, etc.)
+            
+        Returns:
+            "SMART" for modern IDEs, "DUMB" for plain text editors
+        """
+        # List of known smart IDE platforms
+        smart_platforms = [
+            'leetcode', 'geeksforgeeks', 'codepen', 'jsfiddle',
+            'repl.it', 'codesandbox', 'hackerrank', 'codechef',
+            'codeforces', 'atcoder', 'topcoder', 'vscode',
+            'intellij', 'pycharm', 'eclipse', 'netbeans'
+        ]
+        
+        # List of known dumb editors
+        dumb_editors = [
+            'notepad', 'notepad++', 'textarea', 'plaintext'
+        ]
+        
+        platform_lower = platform.lower()
+        
+        # Check if it's a smart IDE
+        for smart in smart_platforms:
+            if smart in platform_lower:
+                return 'SMART'
+        
+        # Check if it's a dumb editor
+        for dumb in dumb_editors:
+            if dumb in platform_lower:
+                return 'DUMB'
+        
+        # Default to SMART (most coding platforms are smart IDEs)
+        return 'SMART'
 
 
 # ============================================================
