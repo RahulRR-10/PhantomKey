@@ -12,6 +12,10 @@
 #   Ctrl+Shift+K  - Kill switch (emergency stop)
 # ============================================================
 
+# CRITICAL: Filter warnings BEFORE any imports (soundcard uses custom warning classes)
+import warnings
+warnings.filterwarnings('ignore')  # Nuclear option - suppress ALL warnings globally
+
 import sys
 import os
 import time
@@ -20,6 +24,9 @@ import threading
 
 # Add current directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# Also suppress TensorFlow/Keras at environment level
+os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'  # Suppress all TF logs (errors only)
 
 from config import *
 from core.ghost_hand import GhostHand
@@ -174,10 +181,10 @@ class PhantomKey:
             print("\n[7/7] Initializing Audio Processing...")
             try:
                 self.local_whisper = LocalWhisper(
-                    model_size="base.en",
+                    model_size=AUDIO_WHISPER_MODEL,
                     device="cpu",
                     compute_type="int8",
-                    buffer_duration=4.0
+                    buffer_duration=AUDIO_WHISPER_BUFFER
                 )
                 
                 self.classifier = InstructionClassifier()

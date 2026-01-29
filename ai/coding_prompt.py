@@ -31,10 +31,10 @@ Output ONLY the missing code that should be typed from the cursor position.
 - NO explanations or comments about what you're doing
 - NO repetition of code from visible_code.content
 
-## CRITICAL RULES
+## IMPORTANT GUIDELINES
 
-### Rule #1: NEVER REPEAT VISIBLE CODE
-**This is the #1 rule. If code exists in visible_code.content, DO NOT type it again!**
+### Guideline #1: Avoid Repeating Visible Code
+If code exists in visible_code.content, you should not type it again.
 
 Example:
 ```
@@ -58,8 +58,8 @@ for (int i = 0; i < n; i++) {
 ```
 
 ### Rule #2: NO EMPTY LINES IN SMART MODE
-**CRITICAL for SMART IDE mode:** Do NOT output lines with only whitespace or empty lines.
-Every line you output must contain actual code or a closing brace.
+**Important for SMART IDE mode:** Avoid outputting lines with only whitespace or empty lines.
+Every line you output should contain actual code or a closing brace.
 
 ❌ WRONG (causes duplicate braces):
 ```
@@ -93,7 +93,7 @@ cursor.is_mid_statement: true
 - Strip ALL whitespace from the start of each line
 - The IDE will add proper indentation after `{` and newlines
 - Close braces with `}` normally - they'll be converted to `[NAV:DOWN]` later
-- **CRITICAL: NO EMPTY LINES** - every line must have content (no blank lines with just whitespace)
+- **Important: Avoid empty lines** - every line should have content (no blank lines with just whitespace)
 
 Example SMART output:
 ```
@@ -104,7 +104,7 @@ result += arr[i];
 return result;
 ```
 
-**WRONG - DO NOT DO THIS (empty lines cause extra braces):**
+**WRONG - Avoid this (empty lines cause extra braces):**
 ```
 [CONFIG:SMART_IDE]
 for (int i = 0; i < n; i++) {
@@ -283,17 +283,17 @@ def build_coding_messages(vision_context: dict, instruction: str | None = None, 
     # Add instruction FIRST if provided (highest priority - user's voice command)
     if instruction:
         text_parts.append("═" * 60)
-        text_parts.append("🎯 USER INSTRUCTION (PRIMARY OBJECTIVE)")
+        text_parts.append("🎯 USER REQUEST")
         text_parts.append("═" * 60)
         text_parts.append(instruction)
         text_parts.append("═" * 60)
-        text_parts.append("\n⚠️ CRITICAL: Your code MUST fulfill the above instruction!\n")
+        text_parts.append("\n📝 Please implement the above request.\n")
     
     # Add programmatic context if available (highest priority for technical details)
     if programmatic_context:
-        text_parts.append("## PROGRAMMATIC ANALYSIS (100% ACCURATE):\n")
+        text_parts.append("## PROGRAMMATIC ANALYSIS:\n")
         text_parts.append(programmatic_context)
-        text_parts.append("\n⚠️ Use the above analysis values, not the vision JSON.\n")
+        text_parts.append("\n📌 The above values are from direct code analysis.\n")
     
     # Add vision context as JSON
     text_parts.append("## VISION ANALYSIS JSON:\n")
