@@ -237,14 +237,25 @@ class ErrorCorrector:
         
         if error.fix_type == "insert":
             lookup_line = error.line
+            
+            # Get line content to check first non-ws position
+            clean_lines = clean_code.split('\n')
+            if lookup_line <= len(clean_lines):
+                line_content = clean_lines[lookup_line - 1]
+                first_non_ws_col = len(line_content) - len(line_content.lstrip()) + 1
+            else:
+                first_non_ws_col = 1
+            
             # Smart INSERT logic:
-            # - If content ENDS with newline, stay AT position (no +1)
-            #   Example: "int capacity;\n" - type at current position, Enter will create new line
-            # - Otherwise, go AFTER position (+1)
-            #   Example: "\n            int curr = 0;" or ";" - position after character first
             if error.fix_content.endswith('\n'):
-                lookup_col = error.column
-                print(f"    For INSERT (ends with newline): need cursor AT col {error.column}")
+                # If content ends with '\n' and column+1 would be at first_non_ws, stay at column
+                # This avoids extra right arrow when Home key already positions correctly
+                if error.column + 1 == first_non_ws_col:
+                    lookup_col = error.column
+                    print(f"    For INSERT (ends with newline at first non-ws): need cursor AT col {error.column}")
+                else:
+                    lookup_col = error.column
+                    print(f"    For INSERT (ends with newline): need cursor AT col {error.column}")
             else:
                 lookup_col = error.column + 1
                 print(f"    For INSERT: need cursor AFTER col {error.column}")
@@ -267,6 +278,21 @@ class ErrorCorrector:
         
         # Get navigation plan
         nav_plan = mapper.get_navigation_plan(lookup_line, lookup_col)
+        
+        # Adjust right_presses for INSERT operations based on content type
+        if error.fix_type == "insert":
+            if error.fix_content.startswith('\n'):
+                # For content starting with '\n': right = target - leading_spaces - 1
+                leading_spaces = nav_plan['first_non_ws_col'] - 1
+                nav_plan['right_presses'] = lookup_col - leading_spaces - 1
+                nav_plan['total_keystrokes'] = nav_plan['down_presses'] + (1 if nav_plan['use_home'] else 0) + nav_plan['right_presses']
+            elif error.fix_content.endswith('\n'):
+                # For content ending with '\n', check if target is at first non-ws position
+                # If so, no right arrows needed (Home key already puts us there)
+                if lookup_col == nav_plan['first_non_ws_col']:
+                    nav_plan['right_presses'] = 0
+                    nav_plan['total_keystrokes'] = nav_plan['down_presses'] + (1 if nav_plan['use_home'] else 0)
+            # For no '\n' (just characters), use default calculation (no adjustment needed)
         
         print(f"\n  🗺️  Navigation Plan:")
         print(f"    Step 1: Ctrl+Home (go to 1,1)")
@@ -301,6 +327,16 @@ class ErrorCorrector:
                 print(f"    Start: ({error.line}, {error.column}) = keystroke {start_keystrokes}")
                 print(f"    End: ({error.line}, {error.column + error.delete_count}) = keystroke {end_keystrokes}")
                 print(f"    Backspaces needed: {actual_backspace_count}")
+        
+        # Strip leading/trailing spaces from fix_content for SMART IDEs
+        # Auto-indent will handle spaces after newlines
+        if ide_mode == "SMART" and error.fix_type in ["insert", "replace"]:
+            original_content = error.fix_content
+            error.fix_content = error.fix_content.strip(' \t')
+            if original_content != error.fix_content:
+                print(f"  🧹 Stripped whitespace for SMART IDE:")
+                print(f"    Original: {repr(original_content)}")
+                print(f"    Cleaned: {repr(error.fix_content)}")
         
         self._navigate_and_fix_with_plan(nav_plan, error, actual_backspace_count)
         
