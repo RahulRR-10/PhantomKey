@@ -25,8 +25,8 @@ class ProcessorState:
     RESET = "RESET"                        # Resetting after action/silence
 
 # Confidence thresholds
-PROBLEM_DETECTION_THRESHOLD = 0.70  # Minimum to detect coding problem
-MIN_TOKENS_FOR_DETECTION = 5       # Minimum tokens before initial classification (prevent incomplete phrases)
+PROBLEM_DETECTION_THRESHOLD = 0.60  # Minimum to detect coding problem (lowered to catch early mentions)
+MIN_TOKENS_FOR_DETECTION = 10      # Minimum tokens before initial classification (wait for full intro context)
 
 # Timing constants for problem accumulation
 MAX_ACCUMULATION_TIME = 30.0        # Maximum time to accumulate problem (30s)
@@ -96,6 +96,10 @@ class AudioProcessor:
         self._action_lock = threading.Lock()
         self._executing = False
         self._executed_problems = set()  # Hash set for duplicate prevention
+        
+        # Classification tracking during accumulation
+        self._coding_check_count = 0
+        self._chitchat_check_count = 0
         
         self.stats = {
             "transcriptions": 0,
@@ -233,6 +237,8 @@ class AudioProcessor:
                         self._last_token_count = token_count
                         self._last_confidence = confidence
                         self._stability_check_time = 0.0  # Reset stability timer
+                        self._coding_check_count = 1  # Initial detection counts as CODING
+                        self._chitchat_check_count = 0
                         print(f"[AudioProcessor] 🎯 CODING PROBLEM detected ({confidence:.0%}): \"{transcript[:80]}...\"")
                         # Transition to accumulating immediately
                         self._state = ProcessorState.PROBLEM_ACCUMULATING
@@ -253,20 +259,33 @@ class AudioProcessor:
                         self._last_transcript = transcript
                         
                         # CRITICAL: Re-validate classification with updated transcript
-                        # If accumulated text is now classified as CHITCHAT, abort
+                        # Track ratio - abort only if <60% are CODING
                         if len(transcript.split()) >= 5:  # Only revalidate after accumulating enough context
                             recheck_class, recheck_conf = self.classifier.classify(self._problem_buffer)
                             
-                            if recheck_class == "CHITCHAT" and recheck_conf >= 0.65:
-                                print(f"[AudioProcessor] 🚫 Reclassified as CHITCHAT ({recheck_conf:.0%}) — aborting accumulation")
-                                self._previous_state = self._state
-                                self._state = ProcessorState.RESET
-                                continue
-                            elif recheck_class == "CODING":
-                                # Update confidence with revalidated result
+                            if recheck_class == "CODING":
+                                self._coding_check_count += 1
                                 self._last_confidence = recheck_conf
                                 if self.debug:
                                     print(f"[AudioProcessor] ✓ Revalidated as CODING ({recheck_conf:.0%})")
+                            else:  # CHITCHAT
+                                self._chitchat_check_count += 1
+                                if self.debug:
+                                    print(f"[AudioProcessor] ⚠ Reclassified as CHITCHAT ({recheck_conf:.0%})")
+                            
+                            # Calculate CODING ratio
+                            total_checks = self._coding_check_count + self._chitchat_check_count
+                            coding_ratio = self._coding_check_count / total_checks if total_checks > 0 else 0
+                            
+                            # Abort if <60% are CODING (i.e., >40% are CHITCHAT)
+                            if coding_ratio < 0.6 and total_checks >= 3:  # Need at least 3 checks
+                                print(f"[AudioProcessor] 🚫 CODING ratio too low ({coding_ratio:.0%}) — aborting accumulation")
+                                self._previous_state = self._state
+                                self._state = ProcessorState.RESET
+                                continue
+                            
+                            if self.debug and total_checks >= 2:
+                                print(f"[AudioProcessor] 📊 CODING ratio: {coding_ratio:.0%} ({self._coding_check_count}/{total_checks})")
                         
                         if self.debug:
                             print(f"[AudioProcessor] 📝 Accumulating... ({len(transcript.split())} tokens)")
@@ -305,6 +324,8 @@ class AudioProcessor:
                     self._last_token_count = 0
                     self._stability_check_time = 0.0
                     self._last_confidence = 0.0
+                    self._coding_check_count = 0
+                    self._chitchat_check_count = 0
                     self._previous_state = self._state
                     self._state = ProcessorState.IDLE
                     
