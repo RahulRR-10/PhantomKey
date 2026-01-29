@@ -17,7 +17,7 @@
 |---------|-------------|
 | **Ghost Hand Typing** | Intercepts your keystrokes and substitutes them with AI-generated code at realistic typing speeds |
 | **Vision Intelligence** | Uses GPT-4 Vision to understand coding problems from screenshots |
-| **Error Correction** | Automatically detects and fixes syntax errors in your code |
+| **Smart Error Correction** | Automatically detects and fixes syntax errors with IDE-aware filtering and precise navigation |
 | **Voice Commands** | Real-time audio instruction capture with local Whisper transcription |
 | **Dual-LLM Mode** | Separate models for vision (GPT-4o) and code generation (GPT-4.1) |
 
@@ -53,15 +53,15 @@ PhantomKey/
 │   ├── prompt_engine.py    # Optimized prompt construction
 │   ├── coding_prompt.py    # Code generation prompts
 │   ├── vision_prompt.py    # Vision extraction prompts
-│   ├── error_analyzer.py   # Error analysis AI prompts
+│   ├── error_analyzer.py   # Error analysis with IDE mode detection
 │   └── instruction_classifier.py # Audio instruction classification
 ├── utils/                  # Utility modules
 │   ├── code_extractor.py   # Extract code from web editors
 │   ├── cursor_extractor.py # Web IDE cursor position detection
 │   ├── input_injector.py   # Win32 keyboard injection
-│   ├── position_mapper.py  # Character position mapping
-│   ├── navigation_calculator.py # Cursor navigation planning
-│   ├── text_sanitizer.py   # Code sanitization
+│   ├── position_mapper.py  # Character position mapping (tab-aware)
+│   ├── navigation_calculator.py # Smart cursor navigation with Home key optimization
+│   ├── text_sanitizer.py   # Code sanitization with IDE detection
 │   ├── structure_parser.py # Code structure analysis
 │   ├── brace_converter.py  # Navigation command conversion
 │   └── cleanup.py          # Resource cleanup handling
@@ -94,12 +94,20 @@ AI integration and memory management:
 - **Cursor Extraction** from web IDEs using Selenium JavaScript injection
 
 ### Error Corrector (`core/error_corrector.py`)
-5-stage error correction pipeline:
+5-stage intelligent error correction pipeline:
 1. **Extract** code from web editor (Chrome DevTools Protocol)
-2. **Map** positions with whitespace markers
-3. **Analyze** errors using AI
-4. **Calculate** navigation plan (line/column keystroke counts)
+2. **Map** positions with whitespace markers (accounts for tabs)
+3. **Analyze** errors using AI with IDE mode detection
+   - **SMART IDE Mode** (VS Code, LeetCode, etc.) — filters out trivial suggestions like missing headers, namespace declarations
+   - **DUMB Editor Mode** (Notepad) — reports all errors including imports
+4. **Calculate** navigation plan with smart positioning
+   - Accounts for tabs (1 keystroke = multiple columns)
+   - Adjusts for newline insertion patterns
+   - Optimizes Home key usage to skip leading whitespace
 5. **Apply** fixes with precise cursor navigation
+   - Handles newlines by sending Enter key
+   - Strips unnecessary spaces for SMART IDEs (auto-indent)
+   - Skips auto-indented whitespace after newlines
 
 ### Audio Processing
 
@@ -132,6 +140,14 @@ AI integration and memory management:
 - **Stage 1 (GPT-4o)**: Extract structured JSON from screenshots
 - **Stage 2 (GPT-4.1)**: Generate code from extracted context
 - Better accuracy for complex visual analysis
+
+#### Error Analyzer (`ai/error_analyzer.py`)
+- **Smart IDE Detection** — automatically detects platform type
+- **Filtered Suggestions** — only real code issues for smart IDEs
+  - ✅ Reports: syntax errors, type errors, logical bugs, memory issues
+  - ❌ Filters: missing headers, namespace suggestions, trivial boilerplate
+- **Precise Column Tracking** — accounts for tabs and whitespace
+- **Priority-based Sorting** — fixes critical errors first
 
 ### Prompt Engine (`ai/prompt_engine.py`)
 Highly optimized prompts for competitive programming:
