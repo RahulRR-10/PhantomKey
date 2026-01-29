@@ -30,6 +30,17 @@ from core.error_corrector import ErrorCorrector
 from ai.api_client import AIClient
 from utils.cleanup import Cleanup, get_cleanup
 
+# Audio processing (optional)
+AUDIO_AVAILABLE = False
+try:
+    from core.audio_capture import AudioCapture
+    from core.audio_processor import AudioProcessor
+    from ai.local_whisper import LocalWhisper
+    from ai.instruction_classifier import InstructionClassifier
+    AUDIO_AVAILABLE = True
+except ImportError:
+    pass
+
 
 class PhantomKey:
     """
@@ -57,7 +68,7 @@ class PhantomKey:
     7. Ctrl+Shift+K kills everything
     """
     
-    def __init__(self, debug: bool = False, selenium_driver=None, use_dual_llm: bool = False):
+    def __init__(self, debug: bool = False, selenium_driver=None, use_dual_llm: bool = False, audio: bool = False):
         """
         Initialize PhantomKey.
         
@@ -65,6 +76,7 @@ class PhantomKey:
             debug: Enable debug mode (verbose logging)
             selenium_driver: Optional Selenium WebDriver for web IDE cursor extraction
             use_dual_llm: If True, use dual-LLM architecture (4o vision + 4.1 coding)
+            audio: Enable real-time audio instruction capture
         """
         self.debug = debug
         self._running = False
@@ -105,7 +117,8 @@ class PhantomKey:
         self.brain = ContextBrain(
             ai_client=self.ai_client if not self.use_dual_llm else None,
             selenium_driver=self.selenium_driver,
-            use_dual_llm=self.use_dual_llm
+            use_dual_llm=self.use_dual_llm,
+            debug=self.debug
         )
         if self.use_dual_llm:
             print("  ✓ Context Brain ready (DUAL-LLM mode: 4o + 4.1)")
@@ -150,6 +163,51 @@ class PhantomKey:
             countdown=3
         )
         print("  ✓ Error Corrector ready")
+        
+        # 7. Audio Processing (optional, enabled with --audio flag)
+        self.audio_capture = None
+        self.audio_processor = None
+        self.local_whisper = None
+        self.classifier = None
+        
+        if AUDIO_AVAILABLE and audio:
+            print("\n[7/7] Initializing Audio Processing...")
+            try:
+                self.local_whisper = LocalWhisper(
+                    model_size="base.en",
+                    device="cpu",
+                    compute_type="int8",
+                    buffer_duration=4.0
+                )
+                
+                self.classifier = InstructionClassifier()
+                
+                self.audio_processor = AudioProcessor(
+                    local_whisper=self.local_whisper,
+                    classifier=self.classifier,
+                    on_coding_instruction=self._on_audio_instruction,
+                    transcription_interval=AUDIO_TRANSCRIPTION_INTERVAL,
+                    pause_threshold=AUDIO_PAUSE_THRESHOLD,
+                    min_sentence_length=AUDIO_MIN_SENTENCE_LENGTH,
+                    action_cooldown=AUDIO_ACTION_COOLDOWN,
+                    debug=self.debug
+                )
+                
+                self.audio_capture = AudioCapture(
+                    window_duration=AUDIO_CHUNK_DURATION,
+                    energy_threshold=AUDIO_ENERGY_THRESHOLD,
+                    on_audio_window=self.audio_processor.on_audio_window
+                )
+                
+                print("  ✓ Audio Processing ready (local Whisper)")
+            except Exception as e:
+                print(f"  ⚠ Audio init failed: {e}")
+                self.audio_capture = None
+                self.audio_processor = None
+        elif audio and not AUDIO_AVAILABLE:
+            print("\n[7/7] Audio Processing")
+            print("  ⚠ Audio dependencies not installed")
+            print("  Install with: pip install faster-whisper soundcard numpy")
         
         # Setup cleanup
         self.cleanup = get_cleanup()
@@ -196,7 +254,15 @@ class PhantomKey:
         if not has_new_evidence:
             print("▶ Ctrl+Alt+]: Resuming existing solution (no new evidence)")
             self.ghost_hand.resume()
+            
+            # Resume audio detection
+            if self.audio_processor:
+                self.audio_processor.resume()
+            if self.audio_capture:
+                self.audio_capture.resume()
+            
             print("▶ Ghost Hand resumed")
+            print("▶ Audio detection re-enabled")
             return
         
         # CASE B: New evidence exists - regenerate solution with AI
@@ -255,11 +321,26 @@ class PhantomKey:
             # 7. Resume GhostHand
             self.ghost_hand.resume()
             print("▶ Ghost Hand resumed")
+            
+            # 8. Resume audio detection
+            if self.audio_processor:
+                self.audio_processor.resume()
+            if self.audio_capture:
+                self.audio_capture.resume()
+                print("▶ Audio detection re-enabled")
     
     def _on_interrupt(self) -> None:
-        """Handler for mouse click: Pause for manual typing."""
+        """Handler for mouse click: Pause for manual typing and disable audio."""
         self.ghost_hand.pause()
+        
+        # Pause audio detection
+        if self.audio_processor:
+            self.audio_processor.pause()
+        if self.audio_capture:
+            self.audio_capture.pause()
+        
         print("🖱 Mouse click detected - Ghost Hand paused")
+        print("   🎤 Audio detection disabled")
         print("   Type manually, then press Ctrl+Alt+] to resume with AI")
     
     def _handle_error_correct(self) -> None:
@@ -274,11 +355,74 @@ class PhantomKey:
                 import traceback
                 traceback.print_exc()
     
+    def _on_audio_instruction(self, transcribed_text: str) -> None:
+        """Handler for audio coding instructions."""
+        print(f"\n🎤 Audio instruction: \"{transcribed_text}\"")
+        
+        try:
+            # Pause everything
+            self.ghost_hand.pause()
+            if self.audio_processor:
+                self.audio_processor.pause()
+            if self.audio_capture:
+                self.audio_capture.pause()
+            
+            # Capture screenshot
+            screenshot = self.perception.capture.capture_to_base64()
+            
+            # Reset for fresh solution
+            self.ghost_hand.eraser.reset()
+            self.ghost_hand.buffer.clear()
+            
+            # Process with AI (use dual-LLM if enabled)
+            print("🤖 Processing with AI...")
+            start_time = time.time()
+            
+            if self.use_dual_llm:
+                code = self.brain.process_evidence_dual(
+                    images=[screenshot],
+                    audio_context=transcribed_text,
+                    instruction=None
+                )
+            else:
+                code = self.brain.process_evidence(
+                    images=[screenshot],
+                    audio_context=transcribed_text,
+                    instruction=None
+                )
+            
+            print(f"⏱ AI response: {time.time() - start_time:.1f}s")
+            
+            if code and code.strip():
+                self.ghost_hand.load_solution(code)
+                print(f"✅ Solution loaded: {len(self.ghost_hand.buffer.get_remaining())} chars")
+            else:
+                print("⚠ AI returned empty response")
+        
+        except Exception as e:
+            print(f"⚠ Audio instruction error: {e}")
+            if self.debug:
+                import traceback
+                traceback.print_exc()
+        
+        finally:
+            self.ghost_hand.resume()
+            if self.audio_capture:
+                self.audio_capture.resume()
+            if self.audio_processor:
+                self.audio_processor.resume()
+    
     def _on_kill(self) -> None:
         """Handler for Ctrl+Shift+K: Kill switch."""
         print("\n💀 KILL SWITCH ACTIVATED!")
         self._running = False
         self._shutdown_event.set()
+        
+        # Stop audio components
+        if self.audio_capture:
+            self.audio_capture.stop()
+        if self.audio_processor:
+            self.audio_processor.stop()
         
         # Execute cleanup
         self.cleanup.execute_no_exit()
@@ -308,14 +452,23 @@ class PhantomKey:
             print("⚠ Control Protocol failed to start")
             return
         
+        # Start Audio Processing (if enabled)
+        if self.audio_capture:
+            self.audio_capture.start()
+        if self.audio_processor:
+            self.audio_processor.start()
+            print("✓ Audio capture started")
+        
         print("\n" + "="*50)
         print("✅ PHANTOMKEY IS NOW ACTIVE")
         print("="*50)
         print("\nControls:")
         print("  Ctrl+Alt+[    → Capture screenshot")
-        print("  Ctrl+Alt+]    → Deploy AI solution")
+        print("  Ctrl+Alt+]    → Deploy AI solution (resumes audio)")
         print("  Ctrl+Alt+\\    → Error correction (extract → analyze → fix)")
-        print("  Mouse Click   → Pause for manual typing")
+        print("  Mouse Click   → Pause for manual typing (disables audio)")
+        if self.audio_capture and self.audio_processor:
+            print("  🎤 Voice       → Say coding commands (continuous)")
         print("  Ctrl+Shift+K  → Kill switch (exit)")
         print("\n" + "="*50)
         print("Waiting for commands... (Press Ctrl+Shift+K to exit)")
@@ -381,6 +534,11 @@ def main():
         action='store_true',
         help='Use dual LLM setup (4o for vision, 4.1 for coding)'
     )
+    parser.add_argument(
+        '--audio',
+        action='store_true',
+        help='Enable real-time audio instruction capture'
+    )
     
     args = parser.parse_args()
     
@@ -438,7 +596,8 @@ def main():
         phantom = PhantomKey(
             debug=args.debug,
             selenium_driver=selenium_driver,
-            use_dual_llm=args.dual_llm
+            use_dual_llm=args.dual_llm,
+            audio=args.audio
         )
         phantom.start()
         phantom.wait()

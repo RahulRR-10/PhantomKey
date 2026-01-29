@@ -84,3 +84,18 @@ VK_DELETE = 0x2E                   # Delete key
 # Error correction settings
 ERROR_CORRECTION_COUNTDOWN = 3     # Seconds before extraction
 ERROR_CORRECTION_PORT = 9222       # Chrome debugging port
+
+# ============================================================
+# Audio Processing Constants
+# ============================================================
+
+# Audio capture settings
+AUDIO_SAMPLE_RATE = 16000          # Hz (Whisper optimized)
+AUDIO_CHUNK_DURATION = 0.5         # Seconds per chunk
+
+# Audio processing settings
+AUDIO_TRANSCRIPTION_INTERVAL = 0.5 # Seconds between transcriptions
+AUDIO_PAUSE_THRESHOLD = 1.0        # Seconds of silence before processing sentence (reduced for faster response)
+AUDIO_MIN_SENTENCE_LENGTH = 4      # Minimum words in sentence (reduced to catch shorter commands)
+AUDIO_ACTION_COOLDOWN = 3.0        # Seconds between coding actions (increased to prevent duplicates)
+AUDIO_ENERGY_THRESHOLD = 0.01      # Minimum audio energy to consider

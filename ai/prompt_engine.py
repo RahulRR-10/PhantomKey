@@ -414,13 +414,19 @@ class PromptBuilder:
         # Build text context
         text_parts = []
         
-        # Add programmatic analysis first (highest priority)
+        # Add audio instruction FIRST if present (highest priority - user's voice)
+        if audio_context:
+            text_parts.append("=" * 60)
+            text_parts.append("🎯 USER VOICE INSTRUCTION (PRIMARY OBJECTIVE)")
+            text_parts.append("=" * 60)
+            text_parts.append(audio_context)
+            text_parts.append("=" * 60)
+            text_parts.append("\n⚠️ CRITICAL: Your code MUST fulfill the above voice instruction!\n")
+        
+        # Add programmatic analysis (highest priority for technical details)
         if programmatic_analysis:
             text_parts.append(programmatic_analysis)
             text_parts.append("\n⚠️ THE ABOVE ANALYSIS IS 100% ACCURATE. Use these exact values, not the screenshot.")
-        
-        if audio_context:
-            text_parts.append(f"[AUDIO INSTRUCTION]: {audio_context}")
         
         if ghost_state:
             text_parts.append(f"[CURRENT CODE TYPED SO FAR]:\n{ghost_state}")
