@@ -170,181 +170,273 @@ class ErrorCorrector:
             print(f"       Fix: {err.fix_type} '{err.fix_content}'")
         
         # ========================================
-        # Stage 4: Calculate navigation path
+        # Stage 4 & 5: Loop through all errors
+        # Re-extract code after each fix for accurate positioning
         # ========================================
-        print("\n[4/5] Navigating to error location...")
-        error = errors[0]  # Fix highest priority error first
+        total_errors_found = len(errors)
+        errors_fixed = 0
+        remaining_errors = list(errors)  # Make a copy of the error list
         
-        # Validate error position
-        clean_lines = clean_code.split('\n')
-        if error.line > len(clean_lines):
-            return CorrectionResult(
-                success=False,
-                errors_found=len(errors),
-                errors_fixed=0,
-                message=f"[ERROR] GPT reported invalid line {error.line} (code has {len(clean_lines)} lines)"
-            )
-        
-        target_line = clean_lines[error.line - 1]
-        target_line_length = len(target_line)
-        
-        # For insert: column can be at most line_length + 1 (append at end)
-        # For delete/replace: column must be <= line_length
-        max_valid_column = target_line_length + 1 if error.fix_type == "insert" else target_line_length
-        
-        if error.column > max_valid_column:
-            print(f"  [WARNING] GPT reported column {error.column}")
-            print(f"  [WARNING] Line {error.line} has only {target_line_length} characters")
-            print(f"  [WARNING] Line content: '{target_line}'")
-            print(f"  [WARNING] This suggests GPT miscounted - capping to valid range")
-            error.column = min(error.column, max_valid_column)
-        
-        # Show context for verification
-        print(f"  [OK] Target: Line {error.line}, Col {error.column}")
-        print(f"    Line content: '{target_line}'")
-        if len(target_line) < 80:
-            # Show column indicator
-            indicator = ' ' * (error.column - 1) + '^'
-            print(f"    Position:      {indicator}")
-        
-        # Show position map entries for the target line
-        print(f"\n  🔍 Position Map for Line {error.line}:")
-        print("  " + "="*60)
-        line_positions = [
-            (col, ks) for (l, col), ks in mapper.position_map.items()
-            if l == error.line
-        ]
-        line_positions.sort()
-        
-        # Show positions around the target column
-        print(f"  {'Column':<10} {'Keystroke':<12} {'Character':<20}")
-        print("  " + "-"*60)
-        for col, ks in line_positions:
-            if col >= max(1, error.column - 5) and col <= error.column + 5:
-                char = target_line[col - 1] if col <= len(target_line) else '<eol>'
-                char_repr = repr(char) if char != '<eol>' else '<eol>'
-                marker = "  <-- TARGET" if col == error.column else ""
-                print(f"  {col:<10} {ks:<12} {char_repr:<20}{marker}")
-        print("  " + "="*60)
-        
-        # Get navigation plan to reach the error position
-        # Note: Column N means cursor is BEFORE the Nth character
-        # For insert: we want cursor AFTER the character, so use column+1
-        # For delete/replace: we want cursor AT the character, so use column as-is
-        print(f"\n  📍 Navigation Calculation:")
-        print(f"    Error type: {error.fix_type}")
-        print(f"    Reported position: Line {error.line}, Col {error.column}")
-        
-        if error.fix_type == "insert":
-            lookup_line = error.line
+        for error_idx in range(total_errors_found):
+            error = remaining_errors[error_idx]
             
-            # Get line content to check first non-ws position
+            print(f"\n{'='*60}")
+            print(f"[4/5] Processing Error {error_idx + 1}/{total_errors_found}")
+            print(f"{'='*60}")
+            print(f"  Error: {error.description}")
+            print(f"  Original Location: Line {error.line}, Col {error.column}")
+            print(f"  Fix: {error.fix_type} '{error.fix_content}'")
+            
+            # ========================================
+            # RE-EXTRACT CODE (for error 2+)
+            # After fixing error 1, the code has changed!
+            # We need fresh extraction and position map
+            # ========================================
+            if error_idx > 0:
+                print(f"\n  🔄 Re-extracting code after previous fix...")
+                print(f"  (Previous fix changed the code - need fresh position map)")
+                
+                # Re-extract with shorter countdown (no need to wait again)
+                extraction = self.extractor.extract(countdown=1)
+                
+                if not extraction.success:
+                    print(f"  [ERROR] Re-extraction failed: {extraction.error}")
+                    print(f"  [SKIP] Skipping remaining errors...")
+                    break
+                
+                print(f"  [OK] Re-extracted {len(extraction.original_code)} chars")
+                
+                # Rebuild position map
+                mapper = PositionMapper(extraction.marked_code)
+                clean_code = mapper.get_clean_code()
+                print(f"  [OK] Rebuilt position map with {mapper.get_total_keystrokes()} keystrokes")
+                
+                # We already know the errors from GPT, but we need to find where
+                # error N is NOW (after fixing errors 1 through N-1)
+                # The error description is the same, but line/column might have shifted
+                
+                # Re-analyze to get updated positions for remaining errors
+                print(f"  🔍 Re-analyzing to update error positions...")
+                updated_errors = self.analyzer.analyze_with_position_map(
+                    clean_code, language, mapper.position_map, ide_mode
+                )
+                
+                if not updated_errors:
+                    print(f"  ✓ No more errors found! Previous fix(es) resolved everything.")
+                    break
+                
+                # Find the matching error in the updated list
+                # Try to match by description first
+                found_match = False
+                for updated_error in updated_errors:
+                    # Match by description (GPT should report same errors)
+                    if updated_error.description.lower() == error.description.lower():
+                        # Update the error with new position
+                        old_line, old_col = error.line, error.column
+                        error = updated_error
+                        remaining_errors[error_idx] = error
+                        print(f"  [OK] Found error at NEW position: Line {error.line}, Col {error.column}")
+                        if old_line != error.line or old_col != error.column:
+                            print(f"      (Position shifted from Line {old_line}, Col {old_col})")
+                        found_match = True
+                        break
+                
+                if not found_match:
+                    # Error might have been auto-fixed or description changed
+                    # Just use the first remaining error
+                    if updated_errors:
+                        print(f"  ℹ Could not match error by description")
+                        print(f"  ℹ Using first detected error: {updated_errors[0].description}")
+                        error = updated_errors[0]
+                        remaining_errors[error_idx] = error
+                    else:
+                        print(f"  ✓ Error appears to be auto-fixed!")
+                        errors_fixed += 1
+                        continue
+            
+            # Get fresh clean_lines from current extraction
             clean_lines = clean_code.split('\n')
-            if lookup_line <= len(clean_lines):
-                line_content = clean_lines[lookup_line - 1]
-                first_non_ws_col = len(line_content) - len(line_content.lstrip()) + 1
-            else:
-                first_non_ws_col = 1
             
-            # Smart INSERT logic:
-            if error.fix_content.endswith('\n'):
-                # If content ends with '\n' and column+1 would be at first_non_ws, stay at column
-                # This avoids extra right arrow when Home key already positions correctly
-                if error.column + 1 == first_non_ws_col:
-                    lookup_col = error.column
-                    print(f"    For INSERT (ends with newline at first non-ws): need cursor AT col {error.column}")
+            # Validate error position
+            if error.line > len(clean_lines):
+                print(f"  [ERROR] GPT reported invalid line {error.line} (code has {len(clean_lines)} lines)")
+                print(f"  [SKIP] Skipping this error...")
+                continue
+            
+            target_line = clean_lines[error.line - 1]
+            target_line_length = len(target_line)
+            
+            # For insert: column can be at most line_length + 1 (append at end)
+            # For delete/replace: column must be <= line_length
+            max_valid_column = target_line_length + 1 if error.fix_type == "insert" else target_line_length
+            
+            if error.column > max_valid_column:
+                print(f"  [WARNING] GPT reported column {error.column}")
+                print(f"  [WARNING] Line {error.line} has only {target_line_length} characters")
+                print(f"  [WARNING] Line content: '{target_line}'")
+                print(f"  [WARNING] This suggests GPT miscounted - capping to valid range")
+                error.column = min(error.column, max_valid_column)
+            
+            # Show context for verification
+            print(f"  [OK] Target: Line {error.line}, Col {error.column}")
+            print(f"    Line content: '{target_line}'")
+            if len(target_line) < 80:
+                # Show column indicator
+                indicator = ' ' * (error.column - 1) + '^'
+                print(f"    Position:      {indicator}")
+            
+            # Show position map entries for the target line
+            print(f"\n  🔍 Position Map for Line {error.line}:")
+            print("  " + "="*60)
+            line_positions = [
+                (col, ks) for (l, col), ks in mapper.position_map.items()
+                if l == error.line
+            ]
+            line_positions.sort()
+            
+            # Show positions around the target column
+            print(f"  {'Column':<10} {'Keystroke':<12} {'Character':<20}")
+            print("  " + "-"*60)
+            for col, ks in line_positions:
+                if col >= max(1, error.column - 5) and col <= error.column + 5:
+                    char = target_line[col - 1] if col <= len(target_line) else '<eol>'
+                    char_repr = repr(char) if char != '<eol>' else '<eol>'
+                    marker = "  <-- TARGET" if col == error.column else ""
+                    print(f"  {col:<10} {ks:<12} {char_repr:<20}{marker}")
+            print("  " + "="*60)
+            
+            # Get navigation plan to reach the error position
+            # Note: Column N means cursor is BEFORE the Nth character
+            # For insert: we want cursor AFTER the character, so use column+1
+            # For delete/replace: we want cursor AT the character, so use column as-is
+            print(f"\n  📍 Navigation Calculation:")
+            print(f"    Error type: {error.fix_type}")
+            print(f"    Reported position: Line {error.line}, Col {error.column}")
+            
+            if error.fix_type == "insert":
+                lookup_line = error.line
+                
+                # Get line content to check first non-ws position
+                if lookup_line <= len(clean_lines):
+                    line_content = clean_lines[lookup_line - 1]
+                    first_non_ws_col = len(line_content) - len(line_content.lstrip()) + 1
                 else:
-                    lookup_col = error.column
-                    print(f"    For INSERT (ends with newline): need cursor AT col {error.column}")
+                    first_non_ws_col = 1
+                
+                # Smart INSERT logic:
+                if error.fix_content.endswith('\n'):
+                    # If content ends with '\n' and column+1 would be at first_non_ws, stay at column
+                    # This avoids extra right arrow when Home key already positions correctly
+                    if error.column + 1 == first_non_ws_col:
+                        lookup_col = error.column
+                        print(f"    For INSERT (ends with newline at first non-ws): need cursor AT col {error.column}")
+                    else:
+                        lookup_col = error.column
+                        print(f"    For INSERT (ends with newline): need cursor AT col {error.column}")
+                else:
+                    lookup_col = error.column + 1
+                    print(f"    For INSERT: need cursor AFTER col {error.column}")
+                print(f"    Target position: ({lookup_line}, {lookup_col})")
+            elif error.fix_type == "replace":
+                lookup_line = error.line
+                lookup_col = error.column + error.delete_count
+                print(f"    For REPLACE: need cursor AFTER last character (col {error.column} + {error.delete_count} chars)")
+                print(f"    Target position: ({lookup_line}, {lookup_col})")
+            elif error.fix_type == "delete":
+                lookup_line = error.line
+                lookup_col = error.column + error.delete_count
+                print(f"    For DELETE: need cursor AFTER last character (col {error.column} + {error.delete_count} chars)")
+                print(f"    Target position: ({lookup_line}, {lookup_col})")
             else:
-                lookup_col = error.column + 1
-                print(f"    For INSERT: need cursor AFTER col {error.column}")
-            print(f"    Target position: ({lookup_line}, {lookup_col})")
-        elif error.fix_type == "replace":
-            lookup_line = error.line
-            lookup_col = error.column + error.delete_count
-            print(f"    For REPLACE: need cursor AFTER last character (col {error.column} + {error.delete_count} chars)")
-            print(f"    Target position: ({lookup_line}, {lookup_col})")
-        elif error.fix_type == "delete":
-            lookup_line = error.line
-            lookup_col = error.column + error.delete_count
-            print(f"    For DELETE: need cursor AFTER last character (col {error.column} + {error.delete_count} chars)")
-            print(f"    Target position: ({lookup_line}, {lookup_col})")
-        else:
-            lookup_line = error.line
-            lookup_col = error.column
-            print(f"    For {error.fix_type.upper()}: need cursor AT col {error.column}")
-            print(f"    Target position: ({lookup_line}, {lookup_col})")
-        
-        # Get navigation plan
-        nav_plan = mapper.get_navigation_plan(lookup_line, lookup_col)
-        
-        # Adjust right_presses for INSERT operations based on content type
-        if error.fix_type == "insert":
-            if error.fix_content.startswith('\n'):
-                # For content starting with '\n': right = target - leading_spaces - 1
-                leading_spaces = nav_plan['first_non_ws_col'] - 1
-                nav_plan['right_presses'] = lookup_col - leading_spaces - 1
-                nav_plan['total_keystrokes'] = nav_plan['down_presses'] + (1 if nav_plan['use_home'] else 0) + nav_plan['right_presses']
-            elif error.fix_content.endswith('\n'):
-                # For content ending with '\n', check if target is at first non-ws position
-                # If so, no right arrows needed (Home key already puts us there)
-                if lookup_col == nav_plan['first_non_ws_col']:
-                    nav_plan['right_presses'] = 0
-                    nav_plan['total_keystrokes'] = nav_plan['down_presses'] + (1 if nav_plan['use_home'] else 0)
-            # For no '\n' (just characters), use default calculation (no adjustment needed)
-        
-        print(f"\n  🗺️  Navigation Plan:")
-        print(f"    Step 1: Ctrl+Home (go to 1,1)")
-        print(f"    Step 2: Down Arrow x {nav_plan['down_presses']} (reach line {lookup_line})")
-        if nav_plan['use_home']:
-            print(f"    Step 3: Home key (jump to col {nav_plan['first_non_ws_col']} - first non-space)")
-            print(f"            Line has {nav_plan['first_non_ws_col'] - 1} leading spaces - skipped by Home")
-        else:
-            print(f"    Step 3: (no Home needed - line has no leading whitespace)")
-        print(f"    Step 4: Right Arrow x {nav_plan['right_presses']} (reach col {lookup_col})")
-        print(f"\n    Total keystrokes: {nav_plan['total_keystrokes']}")
-        print(f"  [OK] Navigation plan ready")
-        
-        # ========================================
-        # Stage 5: Navigate and apply fix
-        # ========================================
-        print("\n[5/5] Applying fix...")
-        
-        # Calculate actual keystroke count for delete/replace operations
-        # This accounts for tabs (which are 1 keystroke but may represent multiple columns)
-        actual_backspace_count = error.delete_count
-        if error.fix_type in ["delete", "replace"]:
-            # Calculate keystrokes between start and end positions
-            start_pos = (error.line, error.column)
-            end_pos = (error.line, error.column + error.delete_count)
+                lookup_line = error.line
+                lookup_col = error.column
+                print(f"    For {error.fix_type.upper()}: need cursor AT col {error.column}")
+                print(f"    Target position: ({lookup_line}, {lookup_col})")
             
-            if start_pos in mapper.position_map and end_pos in mapper.position_map:
-                start_keystrokes = mapper.position_map[start_pos]
-                end_keystrokes = mapper.position_map[end_pos]
-                actual_backspace_count = end_keystrokes - start_keystrokes
-                print(f"  📊 Backspace calculation:")
-                print(f"    Start: ({error.line}, {error.column}) = keystroke {start_keystrokes}")
-                print(f"    End: ({error.line}, {error.column + error.delete_count}) = keystroke {end_keystrokes}")
-                print(f"    Backspaces needed: {actual_backspace_count}")
+            # Get navigation plan
+            nav_plan = mapper.get_navigation_plan(lookup_line, lookup_col)
+            
+            # Adjust right_presses for INSERT operations based on content type
+            if error.fix_type == "insert":
+                if error.fix_content.startswith('\n'):
+                    # For content starting with '\n': right = target - leading_spaces - 1
+                    leading_spaces = nav_plan['first_non_ws_col'] - 1
+                    nav_plan['right_presses'] = lookup_col - leading_spaces - 1
+                    nav_plan['total_keystrokes'] = nav_plan['down_presses'] + (1 if nav_plan['use_home'] else 0) + nav_plan['right_presses']
+                elif error.fix_content.endswith('\n'):
+                    # For content ending with '\n', check if target is at first non-ws position
+                    # If so, no right arrows needed (Home key already puts us there)
+                    if lookup_col == nav_plan['first_non_ws_col']:
+                        nav_plan['right_presses'] = 0
+                        nav_plan['total_keystrokes'] = nav_plan['down_presses'] + (1 if nav_plan['use_home'] else 0)
+                # For no '\n' (just characters), use default calculation (no adjustment needed)
+            
+            print(f"\n  🗺️  Navigation Plan:")
+            print(f"    Step 1: Ctrl+Home (go to 1,1)")
+            print(f"    Step 2: Down Arrow x {nav_plan['down_presses']} (reach line {lookup_line})")
+            if nav_plan['use_home']:
+                print(f"    Step 3: Home key (jump to col {nav_plan['first_non_ws_col']} - first non-space)")
+                print(f"            Line has {nav_plan['first_non_ws_col'] - 1} leading spaces - skipped by Home")
+            else:
+                print(f"    Step 3: (no Home needed - line has no leading whitespace)")
+            print(f"    Step 4: Right Arrow x {nav_plan['right_presses']} (reach col {lookup_col})")
+            print(f"\n    Total keystrokes: {nav_plan['total_keystrokes']}")
+            print(f"  [OK] Navigation plan ready")
+            
+            # ========================================
+            # Stage 5: Navigate and apply fix
+            # ========================================
+            print(f"\n[5/5] Applying fix for error {error_idx + 1}/{total_errors_found}...")
+            
+            # Calculate actual keystroke count for delete/replace operations
+            # This accounts for tabs (which are 1 keystroke but may represent multiple columns)
+            actual_backspace_count = error.delete_count
+            if error.fix_type in ["delete", "replace"]:
+                # Calculate keystrokes between start and end positions
+                start_pos = (error.line, error.column)
+                end_pos = (error.line, error.column + error.delete_count)
+                
+                if start_pos in mapper.position_map and end_pos in mapper.position_map:
+                    start_keystrokes = mapper.position_map[start_pos]
+                    end_keystrokes = mapper.position_map[end_pos]
+                    actual_backspace_count = end_keystrokes - start_keystrokes
+                    print(f"  📊 Backspace calculation:")
+                    print(f"    Start: ({error.line}, {error.column}) = keystroke {start_keystrokes}")
+                    print(f"    End: ({error.line}, {error.column + error.delete_count}) = keystroke {end_keystrokes}")
+                    print(f"    Backspaces needed: {actual_backspace_count}")
+            
+            # Strip leading/trailing spaces from fix_content for SMART IDEs
+            # Auto-indent will handle spaces after newlines
+            if ide_mode == "SMART" and error.fix_type in ["insert", "replace"]:
+                original_content = error.fix_content
+                error.fix_content = error.fix_content.strip(' \t')
+                if original_content != error.fix_content:
+                    print(f"  🧹 Stripped whitespace for SMART IDE:")
+                    print(f"    Original: {repr(original_content)}")
+                    print(f"    Cleaned: {repr(error.fix_content)}")
+            
+            self._navigate_and_fix_with_plan(nav_plan, error, actual_backspace_count)
+            errors_fixed += 1
+            print(f"  ✓ Successfully fixed error {error_idx + 1}/{total_errors_found}")
+            
+            # Add a small delay between fixing errors
+            if error_idx < total_errors_found - 1:
+                print(f"\n  ⏸️  Pausing before next error (1.5 seconds)...")
+                print(f"  (Allowing editor to update before re-extraction)")
+                time.sleep(1.5)
         
-        # Strip leading/trailing spaces from fix_content for SMART IDEs
-        # Auto-indent will handle spaces after newlines
-        if ide_mode == "SMART" and error.fix_type in ["insert", "replace"]:
-            original_content = error.fix_content
-            error.fix_content = error.fix_content.strip(' \t')
-            if original_content != error.fix_content:
-                print(f"  🧹 Stripped whitespace for SMART IDE:")
-                print(f"    Original: {repr(original_content)}")
-                print(f"    Cleaned: {repr(error.fix_content)}")
-        
-        self._navigate_and_fix_with_plan(nav_plan, error, actual_backspace_count)
+        # Final summary
+        print(f"\n{'='*60}")
+        print(f"CORRECTION COMPLETE")
+        print(f"{'='*60}")
+        print(f"  Total errors found: {total_errors_found}")
+        print(f"  Total errors fixed: {errors_fixed}")
         
         return CorrectionResult(
             success=True,
-            errors_found=len(errors),
-            errors_fixed=1,
-            message=f"Fixed: {error.description}"
+            errors_found=total_errors_found,
+            errors_fixed=errors_fixed,
+            message=f"Fixed {errors_fixed}/{total_errors_found} error(s)"
         )
     
     def _navigate_and_fix_with_plan(self, nav_plan: dict, error: ErrorInfo, actual_backspace_count: int = None) -> None:
