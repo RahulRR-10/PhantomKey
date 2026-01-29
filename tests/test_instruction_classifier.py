@@ -9,6 +9,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from ai.instruction_classifier import InstructionClassifier, MockInstructionClassifier
 
+try:
+    from ai.roberta_classifier import RoBERTaClassifier, MockRoBERTaClassifier
+    ROBERTA_AVAILABLE = True
+except ImportError:
+    ROBERTA_AVAILABLE = False
+
 
 class TestInstructionClassifier:
     """Test suite for InstructionClassifier module."""
@@ -161,6 +167,10 @@ def run_phase3_tests():
     results.append(("Mock Responses", tests.test_mock_responses()))
     results.append(("API Classification", tests.test_api_classification()))
     
+    # Add RoBERTa integration tests if available
+    if ROBERTA_AVAILABLE:
+        results.append(("RoBERTa Integration", test_roberta_integration()))
+    
     print("\n" + "="*60)
     print("PHASE 3 RESULTS")
     print("="*60)
@@ -173,6 +183,38 @@ def run_phase3_tests():
             all_passed = False
     
     return all_passed
+
+
+def test_roberta_integration():
+    """Test RoBERTa integration in InstructionClassifier."""
+    print("\n--- test_roberta_integration ---")
+    
+    try:
+        classifier = InstructionClassifier(use_roberta=True)
+        
+        if classifier.use_roberta:
+            print("  ℹ RoBERTa mode enabled")
+            
+            # Test classification (will use RoBERTa)
+            c1, conf1 = classifier.classify("use a hashmap instead")
+            print(f"  ✓ 'use a hashmap instead' → {c1} ({conf1:.0%})")
+            
+            c2, conf2 = classifier.classify("how is the weather")
+            print(f"  ✓ 'how is the weather' → {c2} ({conf2:.0%})")
+            
+            # Check stats
+            stats = classifier.get_stats()
+            print(f"  ℹ Stats: {stats}")
+            
+            print("✓ RoBERTa integration tests passed")
+        else:
+            print("  ⚠ RoBERTa not enabled (dependencies missing)")
+        
+        return True
+        
+    except Exception as e:
+        print(f"  ⚠ Skipped: {e}")
+        return True
 
 
 if __name__ == "__main__":

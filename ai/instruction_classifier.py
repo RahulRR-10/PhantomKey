@@ -1,7 +1,13 @@
 # ============================================================
 # PhantomKey v6.0 - Coding Instruction Classifier
 # ============================================================
-# Uses GPT-4o-mini to distinguish coding instructions from chitchat.
+# Hybrid classifier: RoBERTa MNLI (local, fast) + GPT-4.1 (fallback)
+# 
+# Decision flow:
+#   1. RoBERTa classifies (local, ~50ms)
+#   2. If confidence >= 0.6 → CODING
+#   3. If confidence 0.3-0.6 → GPT-4.1 fallback
+#   4. If confidence <= 0.3 → CHITCHAT
 # ============================================================
 
 import os
@@ -12,6 +18,13 @@ try:
     load_dotenv()
 except ImportError:
     pass
+
+# Import RoBERTa classifier
+try:
+    from ai.roberta_classifier import RoBERTaClassifier
+    ROBERTA_AVAILABLE = True
+except ImportError:
+    ROBERTA_AVAILABLE = False
 
 
 CLASSIFICATION_SYSTEM_PROMPT = """You are a coding instruction classifier for a live pair programming assistant.
@@ -69,7 +82,14 @@ Rules:
 
 class InstructionClassifier:
     """
-    Classifies transcribed speech as coding instruction or chitchat.
+    Hybrid classifier: RoBERTa (local, fast) + GPT-4.1 (fallback for uncertain cases).
+    
+    Decision flow:
+    1. Quick rejection for empty/filler text
+    2. RoBERTa MNLI zero-shot classification (local, ~50ms)
+    3. If high confidence (>=0.6) → return result
+    4. If uncertain (0.3-0.6) → GPT-4.1 API fallback
+    5. If low confidence (<=0.3) → CHITCHAT
     """
     
     def __init__(
@@ -77,8 +97,10 @@ class InstructionClassifier:
         api_key: Optional[str] = None,
         endpoint: Optional[str] = None,
         deployment: Optional[str] = None,
-        api_version: Optional[str] = None
+        api_version: Optional[str] = None,
+        use_roberta: bool = True
     ):
+        # Azure OpenAI setup (for GPT fallback)
         self.api_key = api_key or os.getenv("AZURE_OPENAI_API_KEY", "")
         self.endpoint = endpoint or os.getenv("AZURE_OPENAI_ENDPOINT", "")
         self.deployment = deployment or os.getenv(
@@ -89,15 +111,38 @@ class InstructionClassifier:
         
         self.client = None
         self._init_client()
+        
+        # RoBERTa classifier (primary)
+        self.roberta = None
+        self.use_roberta = use_roberta and ROBERTA_AVAILABLE
+        
+        if self.use_roberta:
+            try:
+                self.roberta = RoBERTaClassifier()
+                print("[InstructionClassifier] RoBERTa classifier available (will load on first use)")
+            except Exception as e:
+                print(f"[InstructionClassifier] RoBERTa init failed: {e}, using GPT-only mode")
+                self.use_roberta = False
+        else:
+            if not ROBERTA_AVAILABLE:
+                print("[InstructionClassifier] RoBERTa not available (missing dependencies)")
+            print("[InstructionClassifier] Using GPT-only mode")
+        
+        # Stats
+        self.stats = {
+            "roberta_classifications": 0,
+            "gpt_fallbacks": 0,
+            "heuristic_fallbacks": 0
+        }
     
     def _init_client(self) -> None:
-        """Initialize Azure OpenAI client."""
+        """Initialize Azure OpenAI client for GPT fallback."""
         try:
             from openai import AzureOpenAI
             import httpx
             
             if not self.api_key or not self.endpoint:
-                print("[InstructionClassifier] Warning: API credentials not configured")
+                print("[InstructionClassifier] Warning: API credentials not configured (GPT fallback unavailable)")
                 return
             
             # Create HTTP client with timeout
@@ -109,16 +154,18 @@ class InstructionClassifier:
                 azure_endpoint=self.endpoint,
                 http_client=http_client
             )
-            print(f"[InstructionClassifier] Initialized (deployment: {self.deployment})")
+            print(f"[InstructionClassifier] GPT fallback initialized (deployment: {self.deployment})")
             
         except ImportError:
             print("[InstructionClassifier] openai and httpx packages not installed")
         except Exception as e:
-            print(f"[InstructionClassifier] Init error: {e}")
+            print(f"[InstructionClassifier] GPT init error: {e}")
     
     def classify(self, transcribed_text: str) -> Tuple[str, float]:
         """
         Classify transcribed text as CODING or CHITCHAT.
+        
+        Uses RoBERTa as primary classifier with GPT-4.1 fallback for uncertain cases.
         
         Returns:
             Tuple of (classification, confidence)
@@ -133,8 +180,35 @@ class InstructionClassifier:
         if text_lower in filler_words:
             return ("CHITCHAT", 1.0)
         
+        # Try RoBERTa first (fast, local)
+        if self.use_roberta and self.roberta:
+            roberta_result, roberta_confidence = self.roberta.classify(transcribed_text)
+            
+            if roberta_result == "CODING":
+                # High confidence CODING - use RoBERTa result
+                self.stats["roberta_classifications"] += 1
+                print(f"[InstructionClassifier] RoBERTa: CODING ({roberta_confidence:.0%})")
+                return ("CODING", roberta_confidence)
+            
+            elif roberta_result == "UNCERTAIN":
+                # Uncertain - fall back to GPT
+                print(f"[InstructionClassifier] RoBERTa uncertain ({roberta_confidence:.0%}), trying GPT fallback...")
+                return self._gpt_classify(transcribed_text)
+            
+            else:
+                # CHITCHAT
+                self.stats["roberta_classifications"] += 1
+                print(f"[InstructionClassifier] RoBERTa: CHITCHAT ({roberta_confidence:.0%})")
+                return ("CHITCHAT", roberta_confidence)
+        
+        # Fallback to GPT if RoBERTa unavailable
+        return self._gpt_classify(transcribed_text)
+    
+    def _gpt_classify(self, transcribed_text: str) -> Tuple[str, float]:
+        """GPT-4.1 classification (fallback for uncertain cases)."""
         if not self.client:
-            print("[InstructionClassifier] Client not initialized, using heuristic")
+            print("[InstructionClassifier] GPT client not initialized, using heuristic")
+            self.stats["heuristic_fallbacks"] += 1
             return self._heuristic_classify(transcribed_text)
         
         try:
@@ -149,18 +223,22 @@ class InstructionClassifier:
             )
             
             result = response.choices[0].message.content.strip().upper()
+            self.stats["gpt_fallbacks"] += 1
             
             if "CODING" in result:
-                return ("CODING", 0.95)
+                print(f"[InstructionClassifier] GPT fallback: CODING")
+                return ("CODING", 0.90)
             else:
-                return ("CHITCHAT", 0.95)
+                print(f"[InstructionClassifier] GPT fallback: CHITCHAT")
+                return ("CHITCHAT", 0.90)
                 
         except Exception as e:
-            print(f"[InstructionClassifier] API error: {e}")
+            print(f"[InstructionClassifier] GPT API error: {e}")
+            self.stats["heuristic_fallbacks"] += 1
             return self._heuristic_classify(transcribed_text)
     
     def _heuristic_classify(self, text: str) -> Tuple[str, float]:
-        """Fallback heuristic classification when API unavailable."""
+        """Fallback heuristic classification when both RoBERTa and API unavailable."""
         text_lower = text.lower()
         
         # Strong coding keywords (high confidence)
@@ -194,6 +272,16 @@ class InstructionClassifier:
         """Returns True if classified as coding instruction."""
         classification, _ = self.classify(transcribed_text)
         return classification == "CODING"
+    
+    def get_stats(self) -> dict:
+        """Get classification statistics."""
+        return dict(self.stats)
+    
+    def load_roberta(self) -> bool:
+        """Pre-load RoBERTa model (optional, for faster first classification)."""
+        if self.roberta:
+            return self.roberta.load_model()
+        return False
 
 
 class MockInstructionClassifier(InstructionClassifier):
@@ -202,7 +290,14 @@ class MockInstructionClassifier(InstructionClassifier):
     def __init__(self, **kwargs):
         # Don't call parent init to avoid API setup
         self.client = None
+        self.roberta = None
+        self.use_roberta = False
         self._mock_responses = {}
+        self.stats = {
+            "roberta_classifications": 0,
+            "gpt_fallbacks": 0,
+            "heuristic_fallbacks": 0
+        }
     
     def set_mock_response(self, text: str, classification: str):
         """Set mock response for specific text."""
@@ -214,6 +309,11 @@ class MockInstructionClassifier(InstructionClassifier):
             return ("CHITCHAT", 1.0)
         
         text_lower = transcribed_text.lower().strip()
+        
+        # Check filler words
+        filler_words = {"hmm", "uh", "um", "okay", "ok", "yeah", "yes", "no", "mhm", "ah", "oh"}
+        if text_lower in filler_words:
+            return ("CHITCHAT", 1.0)
         
         if text_lower in self._mock_responses:
             return (self._mock_responses[text_lower], 0.95)
