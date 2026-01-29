@@ -26,7 +26,7 @@ class ProcessorState:
 
 # Confidence thresholds
 PROBLEM_DETECTION_THRESHOLD = 0.60  # Minimum to detect coding problem (lowered to catch early mentions)
-MIN_TOKENS_FOR_DETECTION = 10      # Minimum tokens before initial classification (wait for full intro context)
+MIN_TOKENS_FOR_DETECTION = 5       # Minimum tokens before initial classification (prevent incomplete phrases)
 
 # Timing constants for problem accumulation
 MAX_ACCUMULATION_TIME = 30.0        # Maximum time to accumulate problem (30s)
