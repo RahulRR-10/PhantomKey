@@ -91,11 +91,15 @@ ERROR_CORRECTION_PORT = 9222       # Chrome debugging port
 
 # Audio capture settings
 AUDIO_SAMPLE_RATE = 16000          # Hz (Whisper optimized)
-AUDIO_CHUNK_DURATION = 0.5         # Seconds per chunk
+AUDIO_CHUNK_DURATION = 0.3         # Seconds per chunk (reduced for faster response)
 
 # Audio processing settings
-AUDIO_TRANSCRIPTION_INTERVAL = 0.5 # Seconds between transcriptions
-AUDIO_PAUSE_THRESHOLD = 1.0        # Seconds of silence before processing sentence (reduced for faster response)
-AUDIO_MIN_SENTENCE_LENGTH = 4      # Minimum words in sentence (reduced to catch shorter commands)
-AUDIO_ACTION_COOLDOWN = 3.0        # Seconds between coding actions (increased to prevent duplicates)
+AUDIO_TRANSCRIPTION_INTERVAL = 0.25 # Seconds between transcriptions (faster!)
+AUDIO_PAUSE_THRESHOLD = 1.0        # Seconds of silence before processing sentence
+AUDIO_MIN_SENTENCE_LENGTH = 2      # Minimum words in sentence (lowered to catch short commands)
+AUDIO_ACTION_COOLDOWN = 2.0        # Seconds between coding actions
 AUDIO_ENERGY_THRESHOLD = 0.01      # Minimum audio energy to consider
+
+# Whisper model settings
+AUDIO_WHISPER_MODEL = "tiny.en"    # tiny.en = fastest, base.en = more accurate
+AUDIO_WHISPER_BUFFER = 2.5         # Buffer duration in seconds (reduced for faster response)

@@ -12,6 +12,7 @@
 
 import os
 from typing import Tuple, Optional
+import threading
 
 try:
     from dotenv import load_dotenv
@@ -59,6 +60,12 @@ CODING examples (instructions that should modify code):
 - "write the code"
 - "code this problem"
 - "fix this bug"
+- "do this problem"
+- "do this question"
+- "do the question"
+- "complete this"
+- "finish this"
+- "handle this"
 
 CHITCHAT examples (ignore these):
 - "how's the weather today"
@@ -111,6 +118,11 @@ class InstructionClassifier:
         
         self.client = None
         self._init_client()
+        
+        # Classification cache to avoid repeated API calls for same text
+        self._cache = {}
+        self._cache_lock = threading.Lock()
+        self._max_cache_size = 100
         
         # RoBERTa classifier (primary)
         self.roberta = None
@@ -172,8 +184,12 @@ class InstructionClassifier:
         """
         # Quick rejection for empty/short text
         if not transcribed_text or len(transcribed_text.strip()) < 3:
-            return ("CHITCHAT", 1.0)
-        
+            return ("CHITCHAT", 1.0)        
+        # Check cache first to avoid repeated classifications
+        cache_key = transcribed_text.lower().strip()
+        with self._cache_lock:
+            if cache_key in self._cache:
+                return self._cache[cache_key]        
         # Quick rejection for filler words
         text_lower = transcribed_text.strip().lower()
         filler_words = {"hmm", "uh", "um", "okay", "ok", "yeah", "yes", "no", "mhm", "ah", "oh"}
@@ -188,7 +204,14 @@ class InstructionClassifier:
                 # High confidence CODING - use RoBERTa result
                 self.stats["roberta_classifications"] += 1
                 print(f"[InstructionClassifier] RoBERTa: CODING ({roberta_confidence:.0%})")
-                return ("CODING", roberta_confidence)
+                result = ("CODING", roberta_confidence)
+                # Cache the result
+                with self._cache_lock:
+                    if len(self._cache) >= self._max_cache_size:
+                        # Remove oldest entry
+                        self._cache.pop(next(iter(self._cache)))
+                    self._cache[cache_key] = result
+                return result
             
             elif roberta_result == "UNCERTAIN":
                 # Uncertain - fall back to GPT
@@ -199,7 +222,13 @@ class InstructionClassifier:
                 # CHITCHAT
                 self.stats["roberta_classifications"] += 1
                 print(f"[InstructionClassifier] RoBERTa: CHITCHAT ({roberta_confidence:.0%})")
-                return ("CHITCHAT", roberta_confidence)
+                result = ("CHITCHAT", roberta_confidence)
+                # Cache the result
+                with self._cache_lock:
+                    if len(self._cache) >= self._max_cache_size:
+                        self._cache.pop(next(iter(self._cache)))
+                    self._cache[cache_key] = result
+                return result
         
         # Fallback to GPT if RoBERTa unavailable
         return self._gpt_classify(transcribed_text)
@@ -222,15 +251,30 @@ class InstructionClassifier:
                 temperature=0
             )
             
-            result = response.choices[0].message.content.strip().upper()
+            result_content = response.choices[0].message.content
+            if not result_content:
+                # Empty response, use heuristic
+                return self._heuristic_classify(transcribed_text)
+            
+            result = result_content.strip().upper()
             self.stats["gpt_fallbacks"] += 1
             
+            classification_result = None
             if "CODING" in result:
                 print(f"[InstructionClassifier] GPT fallback: CODING")
-                return ("CODING", 0.90)
+                classification_result = ("CODING", 0.90)
             else:
                 print(f"[InstructionClassifier] GPT fallback: CHITCHAT")
-                return ("CHITCHAT", 0.90)
+                classification_result = ("CHITCHAT", 0.90)
+            
+            # Cache GPT results too
+            cache_key = transcribed_text.lower().strip()
+            with self._cache_lock:
+                if len(self._cache) >= self._max_cache_size:
+                    self._cache.pop(next(iter(self._cache)))
+                self._cache[cache_key] = classification_result
+            
+            return classification_result
                 
         except Exception as e:
             print(f"[InstructionClassifier] GPT API error: {e}")

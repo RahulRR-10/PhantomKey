@@ -9,7 +9,11 @@
 import threading
 import time
 import numpy as np
+import warnings
 from typing import Optional, Callable
+
+# Suppress ALL warnings before soundcard import (it warns from C threads)
+warnings.filterwarnings('ignore')
 
 
 class AudioCapture:
@@ -115,6 +119,9 @@ class AudioCapture:
         2. Check if silence (RMS < threshold)
         3. If not silence, send to callback
         """
+        # Suppress warnings inside capture thread (soundcard warns from C extensions)
+        warnings.filterwarnings('ignore')
+        
         try:
             import soundcard as sc
             
