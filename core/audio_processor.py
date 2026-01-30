@@ -118,7 +118,8 @@ class AudioProcessor:
         # Classification tracking during accumulation
         self._coding_check_count = 0
         self._chitchat_check_count = 0
-        self._post_coding_chitchat_count = 0  # Track chitchat after CODING confirmed
+        self._post_coding_chitchat_count = 0  # Track consecutive chitchat after CODING confirmed
+        self._pending_chitchat_buffer = ""   # Hold chitchat segments until confirmed not coding
         self._problem_score = 0.0  # Cumulative coding confidence (signal, not filter)
         self._accumulation_updates = 0
         
@@ -430,57 +431,89 @@ class AudioProcessor:
                             self._state = ProcessorState.CODING_CONFIRMED
                             self._last_speech_time = current_time  # Reset speech timer
                             self._post_coding_chitchat_count = 0  # Reset chitchat counter
+                            self._pending_chitchat_buffer = ""    # Reset pending chitchat
                     else:
                         if self.debug:
                             print(f"[AudioProcessor] ⏳ Not complete yet: {reason}")
                 
                 elif self._state == ProcessorState.CODING_CONFIRMED:
                     # ─────────────────────────────────────────────────────
-                    # POST-CODING CONTINUATION: Keep listening for more
+                    # POST-CODING CONTINUATION: Check EVERY transcript
                     # ─────────────────────────────────────────────────────
-                    # GPT confirmed CODING, but interviewer might still be talking
+                    # Logic:
+                    # - Check EVERY new transcript with GPT
+                    # - CODING: add to buffer, reset counter, flush pending chitchat to buffer
+                    # - CHITCHAT: add to pending buffer, increment counter
+                    # - 3 CHITCHATs in a row: execute buffer (without pending chitchat)
                     
                     silence_duration = current_time - self._last_speech_time
                     
                     # Check for new speech
                     if transcript and transcript != self._last_transcript:
                         new_text = transcript
+                        self._last_transcript = transcript
+                        self._last_speech_time = current_time
                         
-                        # Check if this new text is CODING or CHITCHAT
-                        if self.groq_classifier and len(new_text.split()) >= 8:
-                            print(f"[AudioProcessor] 🔍 Checking if still CODING: '{new_text[:50]}...'")
+                        # Check EVERY transcript with GPT (no minimum word requirement)
+                        if self.groq_classifier:
+                            print(f"[AudioProcessor] 🔍 Checking transcript: '{new_text[:60]}...'")
                             check_class, check_conf = self.groq_classifier.classify(new_text)
                             print(f"[AudioProcessor] 🔍 Result: {check_class}")
                             
-                            if check_class == "CHITCHAT":
-                                self._post_coding_chitchat_count += 1
-                                print(f"[AudioProcessor] ⚠️ Chitchat detected ({self._post_coding_chitchat_count}/2)")
+                            if check_class == "CODING":
+                                # CODING detected! Reset counter and flush pending to buffer
+                                print(f"[AudioProcessor] ✅ Still CODING - adding to buffer")
                                 
-                                if self._post_coding_chitchat_count >= 2:
-                                    # 2 chitchat sentences = interviewer moved on, execute what we have!
+                                # First, add any pending chitchat (it was actually part of the problem)
+                                if self._pending_chitchat_buffer:
+                                    print(f"[AudioProcessor] 📥 Flushing pending chitchat to buffer: '{self._pending_chitchat_buffer[:40]}...'")
+                                    if self._problem_buffer:
+                                        self._problem_buffer = (self._problem_buffer + " " + self._pending_chitchat_buffer).strip()
+                                    else:
+                                        self._problem_buffer = self._pending_chitchat_buffer
+                                    self._pending_chitchat_buffer = ""
+                                
+                                # Now add the new CODING transcript
+                                if new_text not in self._problem_buffer:
+                                    if self._problem_buffer:
+                                        self._problem_buffer = (self._problem_buffer + " " + new_text).strip()
+                                    else:
+                                        self._problem_buffer = new_text
+                                
+                                self._post_coding_chitchat_count = 0  # Reset counter
+                                buffer_tokens = len(self._problem_buffer.split())
+                                print(f"[AudioProcessor] 👂 Buffer updated ({buffer_tokens} tokens)")
+                                
+                            else:
+                                # CHITCHAT detected - add to pending, don't add to main buffer yet
+                                self._post_coding_chitchat_count += 1
+                                print(f"[AudioProcessor] ⚠️ Chitchat detected ({self._post_coding_chitchat_count}/3) - holding in pending")
+                                
+                                # Add to pending buffer
+                                if self._pending_chitchat_buffer:
+                                    self._pending_chitchat_buffer = (self._pending_chitchat_buffer + " " + new_text).strip()
+                                else:
+                                    self._pending_chitchat_buffer = new_text
+                                
+                                if self._post_coding_chitchat_count >= 3:
+                                    # 3 chitchats in a row = interviewer definitely moved on
                                     buffer_tokens = len(self._problem_buffer.split())
-                                    print(f"[AudioProcessor] 🛑 2 chitchat sentences detected - executing current buffer")
+                                    print(f"[AudioProcessor] 🛑 3 consecutive chitchats - executing buffer (discarding pending)")
+                                    print(f"[AudioProcessor] 🗑️ Discarded: '{self._pending_chitchat_buffer[:60]}...'")
                                     print(f"[AudioProcessor] 🚀 EXECUTING BUFFER ({buffer_tokens} tokens):")
                                     print(f"{'='*70}")
                                     print(self._problem_buffer)
                                     print(f"{'='*70}")
                                     self._execute_action_async(self._problem_buffer)
                                     continue
-                            else:
-                                # Still coding! Reset chitchat counter and append
-                                self._post_coding_chitchat_count = 0
+                        else:
+                            # No GPT classifier - just append
+                            if new_text not in self._problem_buffer:
+                                if self._problem_buffer:
+                                    self._problem_buffer = (self._problem_buffer + " " + new_text).strip()
+                                else:
+                                    self._problem_buffer = new_text
                         
-                        # Append new content (only if not chitchat overload)
-                        if transcript not in self._problem_buffer:
-                            if self._problem_buffer:
-                                self._problem_buffer = (self._problem_buffer + " " + transcript).strip()
-                            else:
-                                self._problem_buffer = transcript
-                        
-                        self._last_transcript = transcript
-                        self._last_speech_time = current_time
-                        buffer_tokens = len(self._problem_buffer.split())
-                        print(f"[AudioProcessor] 👂 Still listening (CODING confirmed)... ({buffer_tokens} tokens)")
                         continue
                     
                     # Check for pause - if silent long enough, execute!
