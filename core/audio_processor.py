@@ -115,6 +115,8 @@ class AudioProcessor:
         # Classification tracking during accumulation
         self._coding_check_count = 0
         self._chitchat_check_count = 0
+        self._problem_score = 0.0  # Cumulative coding confidence (signal, not filter)
+        self._accumulation_updates = 0
         
         self.stats = {
             "transcriptions": 0,
@@ -243,52 +245,53 @@ class AudioProcessor:
                 # STATE MACHINE LOGIC
                 # ─────────────────────────────────────────────────────────
                 if self._state == ProcessorState.IDLE:
-                    # Wait for minimum tokens before classification (avoid incomplete phrases)
+                    # Wait for minimum tokens before starting accumulation (avoid noise)
                     token_count = len(transcript.split())
                     if token_count < MIN_TOKENS_FOR_DETECTION:
                         if self.debug:
                             print(f"[AudioProcessor] ⏳ Waiting for more tokens ({token_count}/{MIN_TOKENS_FOR_DETECTION}): '{transcript[:50]}...'")
                         continue  # Wait for more complete phrase
                     
-                    # Detect coding problem intent
+                    # ─────────────────────────────────────────────────────
+                    # Heuristics: SIGNAL only (check before state transition)
+                    # ─────────────────────────────────────────────────────
                     is_problem, confidence = self._detect_intent(transcript)
                     
-                    # Debug output for classification decisions
                     if self.debug:
-                        status = "🎯 CODING" if is_problem else "💬 CHITCHAT"
+                        status = "🎯 CODING signal" if is_problem else "⏳ ACCUMULATING"
                         print(f"[AudioProcessor] {status} ({confidence:.0%}) [{token_count} tokens]: '{transcript[:60]}...'")
                     
+                    # ═══════════════════════════════════════════════════════
+                    # SHORT QUESTION FAST PATH (check BEFORE accumulation)
+                    # ═══════════════════════════════════════════════════════
+                    # Short, direct questions execute immediately IF they show
+                    # coding intent. Do NOT transition to PROBLEM_ACCUMULATING.
                     if is_problem:
-                        # ═══════════════════════════════════════════════════════
-                        # SHORT QUESTION FAST PATH
-                        # ═══════════════════════════════════════════════════════
-                        # For short, direct questions (≤12 tokens with action+object),
-                        # execute immediately without waiting for paragraph completion.
                         is_short, short_reason = self._is_short_question(transcript)
-                        
                         if is_short:
                             print(f"[AudioProcessor] ⚡ SHORT QUESTION FAST PATH ({short_reason}): \"{transcript}\"")
-                            # Execute immediately
                             self._execute_action_async(transcript)
-                            continue  # Skip paragraph accumulation
-                        
-                        # ═══════════════════════════════════════════════════════
-                        # PARAGRAPH MODE — accumulate full problem
-                        # ═══════════════════════════════════════════════════════
-                        self._previous_state = self._state
-                        self._state = ProcessorState.PROBLEM_DETECTED
-                        self._problem_start_time = current_time
-                        self._problem_buffer = transcript
-                        self._last_transcript = transcript
-                        self._last_token_count = token_count
-                        self._last_confidence = confidence
-                        self._stability_check_time = 0.0  # Reset stability timer
-                        self._coding_check_count = 1  # Initial detection counts as CODING
-                        self._chitchat_check_count = 0
-                        self._accumulation_updates = 0  # Reset update counter
-                        print(f"[AudioProcessor] 🎯 CODING PROBLEM detected ({confidence:.0%}): \"{transcript[:80]}...\"")
-                        # Transition to accumulating immediately
-                        self._state = ProcessorState.PROBLEM_ACCUMULATING
+                            # State handled by _execute_action_async (EXECUTING)
+                            continue
+                    
+                    # ═══════════════════════════════════════════════════════════
+                    # UNCONDITIONAL ACCUMULATION - start paragraph mode
+                    # ═══════════════════════════════════════════════════════════
+                    # Heuristics are SIGNALS, not filters. Never drop text.
+                    
+                    # Initialize accumulation (only if not using fast path)
+                    self._previous_state = self._state
+                    self._state = ProcessorState.PROBLEM_ACCUMULATING
+                    self._problem_start_time = current_time
+                    self._problem_buffer = transcript
+                    self._last_transcript = transcript
+                    self._last_token_count = token_count
+                    self._stability_check_time = 0.0
+                    self._accumulation_updates = 0
+                    self._problem_score = confidence  # Track coding confidence
+                    self._last_confidence = confidence
+                    
+                    print(f"[AudioProcessor] 📦 Started accumulation: \"{transcript[:80]}...\"")
                 
                 elif self._state == ProcessorState.PROBLEM_ACCUMULATING:
                     # ─────────────────────────────────────────────────────
@@ -301,7 +304,7 @@ class AudioProcessor:
                         continue
                     
                     # ─────────────────────────────────────────────────────
-                    # ACCUMULATE new content (append, don't replace!)
+                    # ACCUMULATE new content (ALWAYS, no filtering!)
                     # ─────────────────────────────────────────────────────
                     if transcript and transcript != self._last_transcript:
                         # Check if transcript is a continuation or new chunk
@@ -313,55 +316,53 @@ class AudioProcessor:
                             self._problem_buffer = (self._problem_buffer + " " + transcript).strip()
                         
                         self._last_transcript = transcript
+                        self._accumulation_updates += 1
                         buffer_tokens = len(self._problem_buffer.split())
                         
                         # ─────────────────────────────────────────────────────
-                        # TRUST INITIAL DETECTION - no classifier revalidation!
+                        # UPDATE PROBLEM_SCORE (signal only, never abort!)
                         # ─────────────────────────────────────────────────────
-                        # Classifier is unreliable on fragments. Only abort if we see
-                        # EXPLICIT chitchat patterns that prove this is NOT a coding problem.
-                        
-                        # Check for explicit chitchat abort (very conservative)
-                        buffer_lower = self._problem_buffer.lower()
-                        explicit_chitchat = [
-                            "how are you", "nice to meet", "good morning", "good afternoon",
-                            "tell me about yourself", "introduce yourself", "your background"
-                        ]
-                        
-                        if any(phrase in buffer_lower for phrase in explicit_chitchat):
-                            # Only abort if the buffer is MOSTLY chitchat (no coding indicators)
-                            is_structural, struct_conf = self._structural_heuristics(self._problem_buffer)
-                            if not is_structural and struct_conf < 0.2:
-                                print(f"[AudioProcessor] 🚫 Explicit chitchat detected — aborting")
-                                self._previous_state = self._state
-                                self._state = ProcessorState.RESET
-                                continue
+                        # Check heuristics on the full buffer periodically
+                        if self._accumulation_updates % 3 == 0:
+                            is_coding, conf = self._structural_heuristics(self._problem_buffer)
+                            self._problem_score = max(self._problem_score, conf)  # Track max confidence
                         
                         if self.debug:
-                            print(f"[AudioProcessor] 📝 Accumulating... ({buffer_tokens} tokens in buffer)")
+                            print(f"[AudioProcessor] 📝 Accumulating... ({buffer_tokens} tokens, score: {self._problem_score:.0%})")
                     
                     # Check for completion
                     is_complete, reason = self._check_problem_completion(self._problem_buffer)
                     
                     if is_complete:
                         # ─────────────────────────────────────────────────────
-                        # FINAL VALIDATION - Groq only (fast ~100-200ms)
+                        # MANDATORY GROQ CHECK before execution
                         # ─────────────────────────────────────────────────────
+                        # Accumulation is unconditional, but execution requires
+                        # Groq validation to filter gibberish.
+                        
+                        buffer_tokens = len(self._problem_buffer.split())
                         should_execute = True
                         
                         if self.groq_classifier:
                             final_class, final_conf = self.groq_classifier.classify(self._problem_buffer)
                             print(f"[AudioProcessor] 🔍 Groq final check: {final_class} ({final_conf:.0%})")
                             
-                            # Only abort if Groq says CHITCHAT
                             if final_class == "CHITCHAT":
                                 print(f"[AudioProcessor] 🚫 Groq says CHITCHAT — aborting")
                                 self._previous_state = self._state
                                 self._state = ProcessorState.RESET
                                 should_execute = False
+                        else:
+                            # No Groq available - use problem_score threshold
+                            MIN_PROBLEM_SCORE = 0.15
+                            if self._problem_score < MIN_PROBLEM_SCORE:
+                                print(f"[AudioProcessor] 🚫 No Groq, low score ({self._problem_score:.0%}) — aborting")
+                                self._previous_state = self._state
+                                self._state = ProcessorState.RESET
+                                should_execute = False
                         
                         if should_execute:
-                            print(f"[AudioProcessor] ✅ Problem complete ({reason}): {len(self._problem_buffer.split())} tokens")
+                            print(f"[AudioProcessor] ✅ Problem complete ({reason}): {buffer_tokens} tokens, score: {self._problem_score:.0%}")
                             print(f"[AudioProcessor] 🚀 Executing: \"{self._problem_buffer[:100]}...\"")
                             self._execute_action_async(self._problem_buffer)
                     else:
@@ -382,6 +383,7 @@ class AudioProcessor:
                     self._last_token_count = 0
                     self._stability_check_time = 0.0
                     self._last_confidence = 0.0
+                    self._problem_score = 0.0  # Reset problem score
                     self._coding_check_count = 0
                     self._chitchat_check_count = 0
                     self._accumulation_updates = 0
