@@ -178,7 +178,8 @@ class PhantomKey:
         self.error_corrector = ErrorCorrector(
             ai_client=error_ai_client,
             port=9222,
-            countdown=3
+            countdown=3,
+            ghost_hand=self.ghost_hand
         )
         print("  ✓ Error Corrector ready")
         

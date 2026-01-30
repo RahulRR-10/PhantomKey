@@ -6,8 +6,11 @@
 # ============================================================
 
 import time
-from typing import Optional, List
+from typing import Optional, List, TYPE_CHECKING
 from dataclasses import dataclass
+
+if TYPE_CHECKING:
+    from core.ghost_hand import GhostHand
 
 from utils.code_extractor import CodeExtractor, ExtractionResult
 from utils.position_mapper import PositionMapper
@@ -59,7 +62,8 @@ class ErrorCorrector:
         self, 
         ai_client: AIClient,
         port: int = 9222,
-        countdown: int = 3
+        countdown: int = 3,
+        ghost_hand: Optional["GhostHand"] = None
     ):
         """
         Initialize the Error Corrector.
@@ -68,11 +72,13 @@ class ErrorCorrector:
             ai_client: Initialized AIClient for GPT-4.1 access
             port: Chrome remote debugging port (default: 9222)
             countdown: Seconds before code extraction (default: 3)
+            ghost_hand: Optional GhostHand instance for ghost-hand style fix injection
         """
         self.ai_client = ai_client
         self.extractor = CodeExtractor(port=port)
         self.analyzer = ErrorAnalyzer(ai_client)
         self.countdown = countdown
+        self.ghost_hand = ghost_hand
     
     def run(self) -> CorrectionResult:
         r"""
@@ -502,9 +508,66 @@ class ErrorCorrector:
         
         # Step 5: Apply fix based on type
         print(f"\\n  🔧 Applying Fix:")
-        if error.fix_type == "insert":
+        
+        # ============================================================
+        # Ghost Hand Mode: Load content into buffer for user to type
+        # ============================================================
+        if self.ghost_hand and error.fix_type in ["insert", "replace"]:
+            if error.fix_type == "replace":
+                # For replace: first delete the old content automatically
+                backspace_count = actual_backspace_count if actual_backspace_count is not None else error.delete_count
+                print(f"    Fix type: REPLACE (Ghost Hand Mode)")
+                print(f"    Deleting: {backspace_count} char(s) (automatic)")
+                send_backspace(backspace_count)
+                time.sleep(0.1)
+            else:
+                print(f"    Fix type: INSERT (Ghost Hand Mode)")
+            
+            # Load fix content into ghost hand buffer
+            fix_content = error.fix_content
+            print(f"    Content to type: {repr(fix_content)}")
+            print(f"    Loading {len(fix_content)} chars into ghost hand buffer...")
+            
+            # Resume ghost hand if paused, load content
+            was_paused = self.ghost_hand.is_paused()
+            self.ghost_hand.buffer.load(fix_content)
+            if was_paused:
+                self.ghost_hand.resume()
+            
+            print(f"    👻 Ghost Hand active - start typing to inject fix!")
+            print(f"    (Press any keys to substitute with fix content)")
+            
+            # Wait for user to exhaust the buffer
+            wait_start = time.time()
+            max_wait = 60.0  # Maximum wait time of 60 seconds
+            poll_interval = 0.1
+            
+            while not self.ghost_hand.buffer.is_empty():
+                time.sleep(poll_interval)
+                elapsed = time.time() - wait_start
+                
+                # Show progress periodically
+                remaining = len(self.ghost_hand.buffer.get_remaining())
+                if int(elapsed) % 5 == 0 and int(elapsed) > 0:
+                    print(f"    ⏳ Waiting for typing... {remaining} chars remaining ({elapsed:.0f}s)")
+                
+                if elapsed > max_wait:
+                    print(f"    ⚠️  Timeout waiting for typing ({max_wait}s)")
+                    print(f"    {remaining} chars still in buffer")
+                    break
+            
+            if self.ghost_hand.buffer.is_empty():
+                print(f"    ✓ Fix content typed via ghost hand!")
+            
+            # Pause ghost hand after fix is done
+            self.ghost_hand.pause()
+        
+        # ============================================================
+        # Direct Injection Mode: Automatic keystroke injection (no ghost hand)
+        # ============================================================
+        elif error.fix_type == "insert":
             # For insert: cursor should be AFTER the position specified
-            print(f"    Fix type: INSERT")
+            print(f"    Fix type: INSERT (Direct Mode)")
             print(f"    Content to insert: '{error.fix_content}'")
             print(f"    Character by character:")
             i = 0
@@ -548,7 +611,7 @@ class ErrorCorrector:
         elif error.fix_type == "replace":
             # Delete old content and insert new content
             backspace_count = actual_backspace_count if actual_backspace_count is not None else error.delete_count
-            print(f"    Fix type: REPLACE")
+            print(f"    Fix type: REPLACE (Direct Mode)")
             print(f"    Deleting: {backspace_count} char(s)")
             send_backspace(backspace_count)
             time.sleep(0.05)
