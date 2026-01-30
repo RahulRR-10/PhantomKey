@@ -149,15 +149,7 @@ class CodeExtractor:
                 error="No coding platform tab found"
             )
         
-        # Step 3: Countdown
-        if countdown > 0:
-            print(f"[CodeExtractor] Extracting in {countdown} seconds...")
-            for i in range(countdown, 0, -1):
-                print(f"  {i}...")
-                time.sleep(1)
-            print("  Extracting now!")
-        
-        # Step 4: Extract code based on editor type
+        # Step 3: Extract code based on editor type
         code, method = self._extract_code()
         
         if not code:

@@ -559,6 +559,15 @@ class ErrorCorrector:
             if self.ghost_hand.buffer.is_empty():
                 print(f"    ✓ Fix content typed via ghost hand!")
             
+            # ============================================================
+            # Safety Buffer: Keep vacuum mode active to absorb accidental keys
+            # ============================================================
+            # Ghost hand is still active with empty buffer = vacuum mode absorbs all keys
+            # Wait briefly to absorb any accidental keypresses before pausing
+            print(f"    🛡️  Absorbing any extra keystrokes (2 sec safety buffer)...")
+            time.sleep(2.0)  # 2 seconds in vacuum mode to absorb accidental keys
+            print(f"    ✓ Safety buffer complete!")
+            
             # Pause ghost hand after fix is done
             self.ghost_hand.pause()
         
