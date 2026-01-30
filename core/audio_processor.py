@@ -37,7 +37,7 @@ PROBLEM_DETECTION_THRESHOLD = 0.55  # Minimum to detect coding problem (start ac
 MIN_TOKENS_FOR_DETECTION = 2       # Minimum tokens before initial classification (lowered for responsiveness)
 
 # Timing constants for problem accumulation
-MAX_SILENCE_BEFORE_GROQ_CHECK = 4.0  # Seconds of silence before forcing Groq check (pause-based)
+MAX_SILENCE_BEFORE_GROQ_CHECK = 3.0  # Seconds of silence before forcing Groq check (pause-based)
 MAX_SILENCE_AFTER_CODING = 5.0       # Seconds of silence after CODING confirmed before executing
 STABILITY_WINDOW = 4.0               # Seconds to check for content stability (longer to avoid cutting off)
 STABILITY_TOKEN_THRESHOLD = 2        # Max new tokens in stability window (more sensitive)
@@ -62,7 +62,7 @@ class AudioProcessor:
         local_whisper,
         classifier,
         on_coding_instruction: Optional[Callable[[str], None]] = None,
-        transcription_interval: float = 0.2,  # Faster for real-time
+        transcription_interval: float = 0.1,  # Faster polling for tighter timing
         grace_timer: float = 0.4,  # Seconds before cut-off execution
         pause_threshold: float = 1.0,  # For buffer reset only
         debug: bool = False,
