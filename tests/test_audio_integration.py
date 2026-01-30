@@ -54,11 +54,12 @@ def test_full_pipeline_mock():
     whisper = MockLocalWhisper()
     classifier = MockInstructionClassifier()
     
+    # Use transcripts that trigger the new detection logic:
+    # - Short question fast path (action verb + programming object)
     whisper.set_mock_transcripts([
-        "use",
-        "use a",
-        "use a hashmap",
-        "use a hashmap instead"
+        "reverse",
+        "reverse a",
+        "reverse a string",  # Short question: action (reverse) + object (string)
     ])
     
     processor = AudioProcessor(
@@ -66,8 +67,9 @@ def test_full_pipeline_mock():
         classifier=classifier,
         on_coding_instruction=on_instruction,
         transcription_interval=0.1,
-        min_phrase_length=3,
-        action_cooldown=0.5
+        grace_timer=0.3,
+        pause_threshold=0.5,
+        debug=True
     )
     
     capture = MockAudioCapture(
@@ -84,7 +86,8 @@ def test_full_pipeline_mock():
     processor.start()
     capture.start()
     
-    time.sleep(1.0)
+    # Longer wait to allow short question detection + execution
+    time.sleep(2.0)
     
     capture.stop()
     processor.stop()

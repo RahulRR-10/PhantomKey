@@ -53,7 +53,8 @@ try:
     from core.audio_capture import LoopbackAudioCapture
     from core.audio_processor import AudioProcessor
     from ai.local_whisper import LocalWhisper
-    from ai.instruction_classifier import InstructionClassifier
+    from ai.distilbert_classifier import DistilBERTClassifier
+    from config import AUDIO_WHISPER_DEVICE, AUDIO_WHISPER_COMPUTE
     AUDIO_AVAILABLE = True
 except ImportError:
     pass
@@ -192,12 +193,16 @@ class PhantomKey:
             try:
                 self.local_whisper = LocalWhisper(
                     model_size=AUDIO_WHISPER_MODEL,
-                    device="cpu",
-                    compute_type="int8",
+                    device=AUDIO_WHISPER_DEVICE,
+                    compute_type=AUDIO_WHISPER_COMPUTE,
                     buffer_duration=AUDIO_WHISPER_BUFFER
                 )
+                print(f"  ✓ Whisper: {AUDIO_WHISPER_MODEL} on {AUDIO_WHISPER_DEVICE}")
                 
-                self.classifier = InstructionClassifier()
+                # Use DistilBERT classifier (faster than RoBERTa)
+                self.classifier = DistilBERTClassifier()
+                print("  📦 Preloading DistilBERT classifier...")
+                self.classifier.load_model()  # Preload at startup
                 
                 self.audio_processor = AudioProcessor(
                     local_whisper=self.local_whisper,
@@ -206,7 +211,8 @@ class PhantomKey:
                     transcription_interval=AUDIO_TRANSCRIPTION_INTERVAL,
                     grace_timer=AUDIO_GRACE_TIMER,
                     pause_threshold=AUDIO_PAUSE_THRESHOLD,
-                    debug=self.debug
+                    debug=self.debug,
+                    groq_api_key=os.getenv("GROQ_API_KEY")  # Fast final validation
                 )
                 
                 self.audio_capture = LoopbackAudioCapture(
@@ -215,7 +221,7 @@ class PhantomKey:
                     on_audio_window=self.audio_processor.on_audio_window
                 )
                 
-                print("  ✓ Audio Processing ready (local Whisper)")
+                print("  ✓ Audio Processing ready (heuristics + Groq final check)")
             except Exception as e:
                 print(f"  ⚠ Audio init failed: {e}")
                 self.audio_capture = None

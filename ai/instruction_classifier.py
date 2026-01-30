@@ -128,16 +128,20 @@ class InstructionClassifier:
         self.roberta = None
         self.use_roberta = use_roberta and ROBERTA_AVAILABLE
         
+        print(f"[InstructionClassifier] Debug - use_roberta={use_roberta}, ROBERTA_AVAILABLE={ROBERTA_AVAILABLE}")
+        
         if self.use_roberta:
             try:
                 self.roberta = RoBERTaClassifier()
-                print("[InstructionClassifier] RoBERTa classifier available (will load on first use)")
+                print("[InstructionClassifier] ✓ RoBERTa classifier initialized (will load model on first use)")
             except Exception as e:
-                print(f"[InstructionClassifier] RoBERTa init failed: {e}, using GPT-only mode")
+                print(f"[InstructionClassifier] ✗ RoBERTa init failed: {e}, using GPT-only mode")
                 self.use_roberta = False
         else:
             if not ROBERTA_AVAILABLE:
-                print("[InstructionClassifier] RoBERTa not available (missing dependencies)")
+                print("[InstructionClassifier] ✗ RoBERTa not available (missing dependencies)")
+            else:
+                print("[InstructionClassifier] RoBERTa disabled by configuration")
             print("[InstructionClassifier] Using GPT-only mode")
         
         # Stats

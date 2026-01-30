@@ -101,4 +101,6 @@ AUDIO_ENERGY_THRESHOLD = 0.01      # Minimum audio energy to consider
 
 # Whisper model settings
 AUDIO_WHISPER_MODEL = "base.en"    # tiny.en = fastest, base.en = more accurate
-AUDIO_WHISPER_BUFFER = 2.5         # Buffer duration in seconds (reduced for faster response)
+AUDIO_WHISPER_BUFFER = 2.0         # Buffer duration in seconds (reduced for faster response)
+AUDIO_WHISPER_DEVICE = "cpu"       # Use CPU (CUDA requires cublas64_12.dll)
+AUDIO_WHISPER_COMPUTE = "int8"     # CPU-optimized compute type

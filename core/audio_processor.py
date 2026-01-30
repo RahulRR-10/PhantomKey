@@ -11,6 +11,13 @@ from typing import Optional, Callable
 from datetime import datetime
 import numpy as np
 
+# Groq classifier for fast final validation
+try:
+    from ai.groq_classifier import get_groq_classifier
+    GROQ_AVAILABLE = True
+except ImportError:
+    GROQ_AVAILABLE = False
+
 
 # ============================================================
 # State Machine and Constants
@@ -25,16 +32,16 @@ class ProcessorState:
     RESET = "RESET"                        # Resetting after action/silence
 
 # Confidence thresholds
-PROBLEM_DETECTION_THRESHOLD = 0.60  # Minimum to detect coding problem (lowered to catch early mentions)
-MIN_TOKENS_FOR_DETECTION = 5       # Minimum tokens before initial classification (prevent incomplete phrases)
+PROBLEM_DETECTION_THRESHOLD = 0.55  # Minimum to detect coding problem (start accumulating)
+MIN_TOKENS_FOR_DETECTION = 3       # Minimum tokens before initial classification
 
 # Timing constants for problem accumulation
-MAX_ACCUMULATION_TIME = 30.0        # Maximum time to accumulate problem (30s)
-STABILITY_WINDOW = 0.7              # Seconds to check for content stability
-STABILITY_TOKEN_THRESHOLD = 5       # Max new tokens in stability window
+MAX_ACCUMULATION_TIME = 45.0        # Maximum time to accumulate problem (45s for long problems)
+STABILITY_WINDOW = 2.5              # Seconds to check for content stability (interviewer pause tolerance)
+STABILITY_TOKEN_THRESHOLD = 3       # Max new tokens in stability window
 
-# Completion requirements
-MIN_PROBLEM_TOKENS = 8             # Minimum tokens for complete problem
+# Completion requirements - balance short vs long questions
+MIN_PROBLEM_TOKENS = 15             # Minimum tokens for complete problem (more conservative)
 
 
 class AudioProcessor:
@@ -56,7 +63,8 @@ class AudioProcessor:
         transcription_interval: float = 0.2,  # Faster for real-time
         grace_timer: float = 0.4,  # Seconds before cut-off execution
         pause_threshold: float = 1.0,  # For buffer reset only
-        debug: bool = False
+        debug: bool = False,
+        groq_api_key: str = None  # For fast final validation
     ):
         """
         Initialize AudioProcessor.
@@ -69,6 +77,7 @@ class AudioProcessor:
             grace_timer: Seconds after last word before cut-off execution
             pause_threshold: Seconds of silence before buffer reset
             debug: Enable debug logging
+            groq_api_key: Groq API key for fast final validation
         """
         self.whisper = local_whisper
         self.classifier = classifier
@@ -77,6 +86,12 @@ class AudioProcessor:
         self.grace_timer = grace_timer
         self.pause_threshold = pause_threshold
         self.debug = debug
+        
+        # Groq classifier for fast final validation
+        self.groq_classifier = None
+        if GROQ_AVAILABLE and groq_api_key:
+            self.groq_classifier = get_groq_classifier(groq_api_key)
+            print("[AudioProcessor] ✓ Groq classifier enabled for fast validation")
         
         self._running = False
         self._paused = False
@@ -179,6 +194,7 @@ class AudioProcessor:
         """
         transcription_attempts = 0
         last_error = None
+        last_heartbeat = 0  # For periodic debug output
         
         while self._running:
             try:
@@ -202,6 +218,12 @@ class AudioProcessor:
                 transcript = self.whisper.transcribe()
                 current_time = time.time()
                 
+                # Periodic heartbeat for debug mode (every 5 seconds)
+                if self.debug and current_time - last_heartbeat >= 5.0:
+                    buffer_duration = self.whisper.get_buffer_duration()
+                    print(f"[AudioProcessor] 💓 Heartbeat - State: {self._state}, Buffer: {buffer_duration:.1f}s, Transcript: '{transcript[:40] if transcript else '(empty)'}...'")
+                    last_heartbeat = current_time
+                
                 # ─────────────────────────────────────────────────────────
                 # SILENCE HANDLING — RESET ACCUMULATION
                 # ─────────────────────────────────────────────────────────
@@ -224,11 +246,35 @@ class AudioProcessor:
                     # Wait for minimum tokens before classification (avoid incomplete phrases)
                     token_count = len(transcript.split())
                     if token_count < MIN_TOKENS_FOR_DETECTION:
+                        if self.debug:
+                            print(f"[AudioProcessor] ⏳ Waiting for more tokens ({token_count}/{MIN_TOKENS_FOR_DETECTION}): '{transcript[:50]}...'")
                         continue  # Wait for more complete phrase
                     
                     # Detect coding problem intent
                     is_problem, confidence = self._detect_intent(transcript)
+                    
+                    # Debug output for classification decisions
+                    if self.debug:
+                        status = "🎯 CODING" if is_problem else "💬 CHITCHAT"
+                        print(f"[AudioProcessor] {status} ({confidence:.0%}) [{token_count} tokens]: '{transcript[:60]}...'")
+                    
                     if is_problem:
+                        # ═══════════════════════════════════════════════════════
+                        # SHORT QUESTION FAST PATH
+                        # ═══════════════════════════════════════════════════════
+                        # For short, direct questions (≤12 tokens with action+object),
+                        # execute immediately without waiting for paragraph completion.
+                        is_short, short_reason = self._is_short_question(transcript)
+                        
+                        if is_short:
+                            print(f"[AudioProcessor] ⚡ SHORT QUESTION FAST PATH ({short_reason}): \"{transcript}\"")
+                            # Execute immediately
+                            self._execute_action_async(transcript)
+                            continue  # Skip paragraph accumulation
+                        
+                        # ═══════════════════════════════════════════════════════
+                        # PARAGRAPH MODE — accumulate full problem
+                        # ═══════════════════════════════════════════════════════
                         self._previous_state = self._state
                         self._state = ProcessorState.PROBLEM_DETECTED
                         self._problem_start_time = current_time
@@ -239,6 +285,7 @@ class AudioProcessor:
                         self._stability_check_time = 0.0  # Reset stability timer
                         self._coding_check_count = 1  # Initial detection counts as CODING
                         self._chitchat_check_count = 0
+                        self._accumulation_updates = 0  # Reset update counter
                         print(f"[AudioProcessor] 🎯 CODING PROBLEM detected ({confidence:.0%}): \"{transcript[:80]}...\"")
                         # Transition to accumulating immediately
                         self._state = ProcessorState.PROBLEM_ACCUMULATING
@@ -253,59 +300,70 @@ class AudioProcessor:
                         self._state = ProcessorState.RESET
                         continue
                     
-                    # Accumulate new content
-                    if transcript != self._last_transcript:
-                        self._problem_buffer = transcript  # Full transcript (Whisper handles accumulation)
-                        self._last_transcript = transcript
+                    # ─────────────────────────────────────────────────────
+                    # ACCUMULATE new content (append, don't replace!)
+                    # ─────────────────────────────────────────────────────
+                    if transcript and transcript != self._last_transcript:
+                        # Check if transcript is a continuation or new chunk
+                        if self._last_transcript and transcript.startswith(self._last_transcript[:20]):
+                            # Whisper returned extended version - use full transcript
+                            self._problem_buffer = transcript
+                        elif transcript not in self._problem_buffer:
+                            # New chunk - append to buffer
+                            self._problem_buffer = (self._problem_buffer + " " + transcript).strip()
                         
-                        # CRITICAL: Re-validate classification with updated transcript
-                        # Track ratio - abort only if <60% are CODING
-                        if len(transcript.split()) >= 5:  # Only revalidate after accumulating enough context
-                            recheck_class, recheck_conf = self.classifier.classify(self._problem_buffer)
-                            
-                            if recheck_class == "CODING":
-                                self._coding_check_count += 1
-                                self._last_confidence = recheck_conf
-                                if self.debug:
-                                    print(f"[AudioProcessor] ✓ Revalidated as CODING ({recheck_conf:.0%})")
-                            else:  # CHITCHAT
-                                self._chitchat_check_count += 1
-                                if self.debug:
-                                    print(f"[AudioProcessor] ⚠ Reclassified as CHITCHAT ({recheck_conf:.0%})")
-                            
-                            # Calculate CODING ratio
-                            total_checks = self._coding_check_count + self._chitchat_check_count
-                            coding_ratio = self._coding_check_count / total_checks if total_checks > 0 else 0
-                            
-                            # Abort if <60% are CODING (i.e., >40% are CHITCHAT)
-                            if coding_ratio < 0.6 and total_checks >= 3:  # Need at least 3 checks
-                                print(f"[AudioProcessor] 🚫 CODING ratio too low ({coding_ratio:.0%}) — aborting accumulation")
+                        self._last_transcript = transcript
+                        buffer_tokens = len(self._problem_buffer.split())
+                        
+                        # ─────────────────────────────────────────────────────
+                        # TRUST INITIAL DETECTION - no classifier revalidation!
+                        # ─────────────────────────────────────────────────────
+                        # Classifier is unreliable on fragments. Only abort if we see
+                        # EXPLICIT chitchat patterns that prove this is NOT a coding problem.
+                        
+                        # Check for explicit chitchat abort (very conservative)
+                        buffer_lower = self._problem_buffer.lower()
+                        explicit_chitchat = [
+                            "how are you", "nice to meet", "good morning", "good afternoon",
+                            "tell me about yourself", "introduce yourself", "your background"
+                        ]
+                        
+                        if any(phrase in buffer_lower for phrase in explicit_chitchat):
+                            # Only abort if the buffer is MOSTLY chitchat (no coding indicators)
+                            is_structural, struct_conf = self._structural_heuristics(self._problem_buffer)
+                            if not is_structural and struct_conf < 0.2:
+                                print(f"[AudioProcessor] 🚫 Explicit chitchat detected — aborting")
                                 self._previous_state = self._state
                                 self._state = ProcessorState.RESET
                                 continue
-                            
-                            if self.debug and total_checks >= 2:
-                                print(f"[AudioProcessor] 📊 CODING ratio: {coding_ratio:.0%} ({self._coding_check_count}/{total_checks})")
                         
                         if self.debug:
-                            print(f"[AudioProcessor] 📝 Accumulating... ({len(transcript.split())} tokens)")
+                            print(f"[AudioProcessor] 📝 Accumulating... ({buffer_tokens} tokens in buffer)")
                     
                     # Check for completion
                     is_complete, reason = self._check_problem_completion(self._problem_buffer)
                     
                     if is_complete:
-                        # FINAL VALIDATION: One last classification check before executing
-                        final_class, final_conf = self.classifier.classify(self._problem_buffer)
+                        # ─────────────────────────────────────────────────────
+                        # FINAL VALIDATION - Groq only (fast ~100-200ms)
+                        # ─────────────────────────────────────────────────────
+                        should_execute = True
                         
-                        if final_class == "CHITCHAT" and final_conf >= 0.65:
-                            print(f"[AudioProcessor] 🚫 Final check: CHITCHAT ({final_conf:.0%}) — aborting execution")
-                            self._previous_state = self._state
-                            self._state = ProcessorState.RESET
-                            continue
+                        if self.groq_classifier:
+                            final_class, final_conf = self.groq_classifier.classify(self._problem_buffer)
+                            print(f"[AudioProcessor] 🔍 Groq final check: {final_class} ({final_conf:.0%})")
+                            
+                            # Only abort if Groq says CHITCHAT
+                            if final_class == "CHITCHAT":
+                                print(f"[AudioProcessor] 🚫 Groq says CHITCHAT — aborting")
+                                self._previous_state = self._state
+                                self._state = ProcessorState.RESET
+                                should_execute = False
                         
-                        print(f"[AudioProcessor] ✅ Problem complete ({reason}): {len(self._problem_buffer.split())} tokens")
-                        print(f"[AudioProcessor] 🚀 Executing: \"{self._problem_buffer[:100]}...\"")
-                        self._execute_action_async(self._problem_buffer)
+                        if should_execute:
+                            print(f"[AudioProcessor] ✅ Problem complete ({reason}): {len(self._problem_buffer.split())} tokens")
+                            print(f"[AudioProcessor] 🚀 Executing: \"{self._problem_buffer[:100]}...\"")
+                            self._execute_action_async(self._problem_buffer)
                     else:
                         if self.debug:
                             print(f"[AudioProcessor] ⏳ Not complete yet: {reason}")
@@ -326,6 +384,7 @@ class AudioProcessor:
                     self._last_confidence = 0.0
                     self._coding_check_count = 0
                     self._chitchat_check_count = 0
+                    self._accumulation_updates = 0
                     self._previous_state = self._state
                     self._state = ProcessorState.IDLE
                     
@@ -346,8 +405,9 @@ class AudioProcessor:
     
     def _detect_intent(self, transcript: str) -> tuple[bool, float]:
         """
-        Intent Detection for Interview Mode.
-        Classify if transcript is a CODING_PROBLEM description.
+        Intent Detection with dual-stage approach:
+        1. PRIMARY: Structural heuristics (fast, pattern-based)
+        2. SECONDARY: Classifier (only if heuristics uncertain)
         
         Returns:
             (is_coding_problem, confidence)
@@ -356,10 +416,284 @@ class AudioProcessor:
         if self._state in {ProcessorState.PROBLEM_ACCUMULATING, ProcessorState.EXECUTING}:
             return (False, self._last_confidence)
         
-        classification, confidence = self.classifier.classify(transcript)
-        if classification == "CODING" and confidence >= PROBLEM_DETECTION_THRESHOLD:
-            return (True, confidence)
-        return (False, confidence)
+        # STEP 1: Structural heuristics (PRIMARY)
+        is_structural, struct_conf = self._structural_heuristics(transcript)
+        
+        if self.debug:
+            print(f"[AudioProcessor] 🔍 Heuristics: {'CODING' if is_structural else 'CHITCHAT'} ({struct_conf:.0%})")
+        
+        # High confidence structural match -> CODING
+        if is_structural and struct_conf >= 0.6:
+            return (True, struct_conf)
+        
+        # STEP 2: Classifier (SECONDARY) - only if heuristics show weak signal
+        if struct_conf >= 0.2:  # Some structural indicators present
+            classification, model_conf = self.classifier.classify(transcript)
+            
+            if self.debug:
+                print(f"[AudioProcessor] 🤖 Classifier: {classification} ({model_conf:.0%})")
+            
+            if classification == "CODING" and model_conf >= PROBLEM_DETECTION_THRESHOLD:
+                # Combine confidences
+                combined_conf = max(struct_conf, model_conf)
+                return (True, combined_conf)
+        
+        # Not coding
+        return (False, struct_conf)
+    
+    def _structural_heuristics(self, text: str) -> tuple[bool, float]:
+        """
+        PRIMARY: Detect coding problem via structural keywords.
+        Fast pattern matching for common interview problem patterns.
+        
+        Returns:
+            (is_coding, confidence)
+        """
+        import re
+        text_lower = text.lower()
+        score = 0
+        max_score = 15  # Maximum possible score
+        
+        # ═══════════════════════════════════════════════════════════
+        # STRONG INDICATORS (+2-3 each)
+        # ═══════════════════════════════════════════════════════════
+        
+        # Interview problem starters (+3)
+        problem_starters = [
+            # Formal problem statements
+            "here's the problem", "here is the problem", "the problem is",
+            "your task is", "you need to", "i want you to",
+            "write a function", "write a program", "implement a",
+            "create a function", "design a", "given a", "you are given",
+            "you're given", "consider a", "suppose you have",
+            # Code request phrases
+            "give me the code", "give me code", "code for",
+            "write code", "write the code", "show me the code",
+            "can you code", "code this", "code that",
+            # Looking for patterns
+            "looking for a function", "looking for a solution",
+            "i need a function", "i need a program", "i need code",
+            # Classic problem patterns
+            "classic string problem", "classic problem", "common problem",
+            "leetcode", "coding problem", "algorithm problem"
+        ]
+        if any(starter in text_lower for starter in problem_starters):
+            score += 3
+        
+        # Return/output statements (+2)
+        return_patterns = [
+            'return true', 'return false', 'return the', 'returns true', 
+            'returns false', 'output the', 'print the', 'should return',
+            'return -1', 'return 0', 'return 1', 'return null', 'return none',
+            'return an array', 'return a list', 'return the result'
+        ]
+        if any(p in text_lower for p in return_patterns):
+            score += 2
+        
+        # ═══════════════════════════════════════════════════════════
+        # DATA STRUCTURES (+1.5)
+        # ═══════════════════════════════════════════════════════════
+        data_structures = [
+            # Linear structures
+            'array', 'arrays', 'list', 'lists', 'string', 'strings', 
+            'linked list', 'doubly linked', 'vector', 'tuple',
+            # Tree structures
+            'tree', 'trees', 'binary tree', 'bst', 'binary search tree',
+            'trie', 'heap', 'min heap', 'max heap', 'priority queue',
+            # Graph structures
+            'graph', 'graphs', 'node', 'nodes', 'edge', 'edges', 'vertex',
+            'vertices', 'adjacency', 'undirected', 'directed', 'weighted',
+            'cycle', 'cycles', 'path', 'paths', 'connected', 'dag',
+            # Hash structures
+            'hash', 'hashmap', 'hash map', 'hash table', 'dictionary', 'dict',
+            'set', 'sets', 'hashset', 'map', 'mapping',
+            # Stack/Queue
+            'stack', 'stacks', 'queue', 'queues', 'deque',
+            # Matrix
+            'matrix', 'matrices', 'grid', 'grids', '2d array', 'two dimensional'
+        ]
+        if any(ds in text_lower for ds in data_structures):
+            score += 1.5
+        
+        # ═══════════════════════════════════════════════════════════
+        # ALGORITHM KEYWORDS (+1.5)
+        # ═══════════════════════════════════════════════════════════
+        algo_keywords = [
+            # Search/Sort
+            'sort', 'sorted', 'sorting', 'search', 'searching', 'binary search',
+            'insertion', 'merge', 'quick', 'bubble',
+            # Traversal
+            'traverse', 'traversal', 'bfs', 'dfs', 'breadth first', 'depth first',
+            'preorder', 'inorder', 'postorder', 'level order',
+            # Common algorithms
+            'reverse', 'reversed', 'rotate', 'shift', 'sliding window',
+            'two pointer', 'two pointers', 'recursion', 'recursive', 'iterative',
+            'dynamic programming', 'dp', 'memoization', 'memoize',
+            'greedy', 'backtrack', 'backtracking',
+            # Operations
+            'sum', 'product', 'maximum', 'minimum', 'max', 'min',
+            'average', 'median', 'mode', 'frequency', 'count',
+            'duplicate', 'duplicates', 'unique', 'distinct',
+            'palindrome', 'anagram', 'subsequence', 'substring', 'subarray'
+        ]
+        if any(algo in text_lower for algo in algo_keywords):
+            score += 1.5
+        
+        # ═══════════════════════════════════════════════════════════
+        # TASK VERBS (+1.5)
+        # ═══════════════════════════════════════════════════════════
+        task_verbs = [
+            'find', 'finds', 'finding', 'calculate', 'compute', 'determine',
+            'check', 'checking', 'verify', 'validate', 'detect', 'detecting',
+            'count', 'counting', 'solve', 'solving', 'implement', 'implementing',
+            'write', 'create', 'design', 'build', 'construct', 'generate',
+            'convert', 'transform', 'modify', 'update', 'merge', 'split',
+            'remove', 'delete', 'insert', 'add', 'append', 'pop', 'push',
+            # Phrase patterns (stronger signal)
+            'determine if', 'check if', 'find if', 'verify if', 'detect if',
+            'check whether', 'determine whether', 'find whether'
+        ]
+        if any(verb in text_lower for verb in task_verbs):
+            score += 1.5
+        
+        # ═══════════════════════════════════════════════════════════
+        # PROBLEM CONTEXT (+1)
+        # ═══════════════════════════════════════════════════════════
+        problem_context = [
+            'problem', 'function', 'algorithm', 'solution', 'code', 'program',
+            'input', 'output', 'parameter', 'argument', 'takes', 'accepts',
+            'complexity', 'time complexity', 'space complexity', 'efficient',
+            'optimal', 'optimize', 'optimized', 'brute force',
+            # String/input patterns
+            'input string', 'the string', 'a string', 'given string',
+            'the array', 'an array', 'given array', 'input array',
+            'the list', 'a list', 'given list', 'input list'
+        ]
+        if any(ctx in text_lower for ctx in problem_context):
+            score += 1
+        
+        # ═══════════════════════════════════════════════════════════
+        # CONSTRAINT PATTERNS (+1)
+        # ═══════════════════════════════════════════════════════════
+        constraint_patterns = [
+            'constraint', 'constraints', 'where n', 'n =', 'n is',
+            'at most', 'at least', 'less than', 'greater than',
+            'between', 'in the range', 'up to', 'maximum of', 'minimum of',
+            'non-negative', 'positive', 'negative', 'non-empty',
+            'length of', 'size of', 'number of', 'labeled', 'numbered',
+            '10^', '10 to the', 'power of'
+        ]
+        if any(cp in text_lower for cp in constraint_patterns):
+            score += 1
+        
+        # ═══════════════════════════════════════════════════════════
+        # EXAMPLE PATTERNS (+1)
+        # ═══════════════════════════════════════════════════════════
+        example_patterns = [
+            'example', 'for example', 'for instance', 'e.g.', 'e.g',
+            'such as', 'like this', 'suppose', 'assume', 'let\'s say',
+            'sample input', 'sample output', 'test case', 'edge case'
+        ]
+        if any(ep in text_lower for ep in example_patterns):
+            score += 1
+        
+        # ═══════════════════════════════════════════════════════════
+        # PROGRAMMING LANGUAGE MENTIONS (+1)
+        # ═══════════════════════════════════════════════════════════
+        languages = [
+            'python', 'java', 'javascript', 'c++', 'c#', 'golang', 'go',
+            'ruby', 'rust', 'typescript', 'swift', 'kotlin', 'scala',
+            'programming', 'coding', 'code it'
+        ]
+        if any(lang in text_lower for lang in languages):
+            score += 1
+        
+        # ═══════════════════════════════════════════════════════════
+        # NUMERIC PATTERNS (+0.5)
+        # ═══════════════════════════════════════════════════════════
+        if re.search(r'\b\d+\b', text):  # Contains numbers
+            score += 0.5
+        
+        # ═══════════════════════════════════════════════════════════
+        # NEGATIVE PATTERNS (reduce score)
+        # ═══════════════════════════════════════════════════════════
+        chitchat_patterns = [
+            'how are you', 'how\'s your day', 'nice to meet',
+            'tell me about yourself', 'introduce yourself',
+            'good morning', 'good afternoon', 'good evening',
+            'before we start', 'before we begin', 'getting to know'
+        ]
+        if any(cp in text_lower for cp in chitchat_patterns):
+            score -= 3  # Heavy penalty for chitchat
+        
+        # Calculate confidence
+        confidence = min(max(score / max_score, 0), 1.0)  # Clamp between 0 and 1
+        is_coding = score >= 1.5  # Lower threshold for small chunks (more sensitive)
+        
+        return (is_coding, confidence)
+    
+    def _is_short_question(self, text: str) -> tuple[bool, str]:
+        """
+        Detect short, direct coding questions that can be executed immediately.
+        
+        Criteria:
+        - ≤12 tokens (concise question)
+        - Contains an action verb (e.g., reverse, sort, find)
+        - Contains a programming object (e.g., string, array, list)
+        
+        Returns:
+            (is_short_question, detected_pattern)
+        """
+        tokens = text.split()
+        token_count = len(tokens)
+        
+        # Must be short (≤12 tokens)
+        if token_count > 12:
+            return (False, "too_long")
+        
+        # Must have at least 3 tokens for a meaningful question
+        if token_count < 3:
+            return (False, "too_short")
+        
+        text_lower = text.lower()
+        
+        # Action verbs that indicate a coding task
+        action_verbs = [
+            'reverse', 'sort', 'find', 'count', 'check', 'return', 'print',
+            'calculate', 'compute', 'determine', 'get', 'convert', 'merge',
+            'split', 'remove', 'delete', 'add', 'insert', 'traverse',
+            'search', 'swap', 'rotate', 'validate', 'parse', 'sum',
+            'multiply', 'divide', 'subtract', 'compare', 'flatten'
+        ]
+        
+        # Programming objects
+        prog_objects = [
+            'string', 'array', 'list', 'tree', 'graph', 'node', 'linked list',
+            'binary tree', 'matrix', 'hash', 'map', 'set', 'dictionary',
+            'queue', 'stack', 'heap', 'number', 'integer', 'char', 'character',
+            'element', 'elements', 'value', 'values', 'pair', 'tuple',
+            'index', 'indices', 'substring', 'subsequence', 'subarray'
+        ]
+        
+        # Question patterns that indicate direct questions
+        question_patterns = [
+            'how do you', 'how to', 'how would you', 'can you',
+            'write a function', 'write code', 'implement', 'what is',
+            'what\'s the', 'given a', 'given an'
+        ]
+        
+        has_action = any(verb in text_lower for verb in action_verbs)
+        has_object = any(obj in text_lower for obj in prog_objects)
+        has_question = any(q in text_lower for q in question_patterns)
+        
+        # Require action + object OR question pattern + (action OR object)
+        if has_action and has_object:
+            return (True, f"action_object_{token_count}tok")
+        
+        if has_question and (has_action or has_object):
+            return (True, f"question_pattern_{token_count}tok")
+        
+        return (False, "no_match")
     
     def _check_problem_completion(self, problem_text: str) -> tuple[bool, str]:
         """
@@ -382,13 +716,43 @@ class AudioProcessor:
         # C) IMMEDIATE EXECUTION CUES (highest priority)
         # ─────────────────────────────────────────────────────────
         immediate_cues = [
+            # Generic interview cues - interviewer finished explaining
             "that's the problem",
+            "that's it",
+            "that's the question",
             "any questions",
             "does that make sense",
             "let me know your approach",
             "you can start",
             "go ahead and",
-            "you may begin"
+            "you may begin",
+            "take your time",
+            "whenever you're ready",
+            "over to you",
+            "what do you think",
+            "how would you approach",
+            # Interview action triggers
+            "solve this",
+            "solve the problem", 
+            "solve it",
+            "code this",
+            "write the code",
+            "implement this",
+            "start coding",
+            "please solve",
+            "can you solve",
+            "show me how",
+            "what's your approach",
+            "how would you solve",
+            "give me a solution",
+            "write a function",
+            "write a program",
+            # Return/output indicators at end
+            "return true or false",
+            "return the result",
+            "return the answer",
+            "otherwise return",
+            "else return",
         ]
         
         if any(cue in text_lower for cue in immediate_cues):
@@ -471,19 +835,29 @@ class AudioProcessor:
         if any(kw in text_lower for kw in example_keywords):
             completeness_score += 1
         
-        # Execute if:
-        # - Content is stable (already verified above)
-        # - Meets minimum token count (already verified above)
-        # - Has ANY coding-related keyword OR was classified as CODING with high confidence
-        if completeness_score >= 1:
+        # Check 5: Data structure mentions
+        data_structures = ['array', 'list', 'string', 'tree', 'graph', 'node', 'linked', 
+                          'matrix', 'hash', 'map', 'set', 'queue', 'stack', 'heap']
+        if any(ds in text_lower for ds in data_structures):
+            completeness_score += 1
+        
+        # ─────────────────────────────────────────────────────────
+        # EXECUTE based on completeness score and token count
+        # ─────────────────────────────────────────────────────────
+        
+        # High completeness (2+) - execute immediately
+        if completeness_score >= 2:
             return (True, f"complete_score_{completeness_score}")
         
-        # Even without keywords, if it was classified as CODING with high confidence
-        # and content is stable with sufficient tokens, execute it
-        if self._last_confidence >= 0.80:
-            return (True, f"confidence_based_{self._last_confidence:.0%}")
+        # Medium completeness (1) with enough tokens (20+) - execute
+        if completeness_score >= 1 and token_count >= 20:
+            return (True, f"complete_score_{completeness_score}_tokens_{token_count}")
         
-        return (False, f"incomplete_score_{completeness_score}_conf_{self._last_confidence:.0%}")
+        # Low completeness but lots of tokens (40+) and stable - trust it
+        if token_count >= 40:
+            return (True, f"stable_long_{token_count}_tokens")
+        
+        return (False, f"incomplete_score_{completeness_score}_tokens_{token_count}")
     
     # ============================================================
     # Phase 5: Non-Blocking Execution
