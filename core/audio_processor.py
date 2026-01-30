@@ -28,17 +28,19 @@ class ProcessorState:
     IDLE = "IDLE"                          # Listening, no coding problem detected
     PROBLEM_DETECTED = "PROBLEM_DETECTED"  # Coding problem detected, starting accumulation
     PROBLEM_ACCUMULATING = "ACCUMULATING"  # Accumulating full problem statement
+    CODING_CONFIRMED = "CODING_CONFIRMED"  # GPT confirmed CODING, keep listening for more
     EXECUTING = "EXECUTING"                # LLM action in progress
     RESET = "RESET"                        # Resetting after action/silence
 
 # Confidence thresholds
 PROBLEM_DETECTION_THRESHOLD = 0.55  # Minimum to detect coding problem (start accumulating)
-MIN_TOKENS_FOR_DETECTION = 3       # Minimum tokens before initial classification
+MIN_TOKENS_FOR_DETECTION = 2       # Minimum tokens before initial classification (lowered for responsiveness)
 
 # Timing constants for problem accumulation
-MAX_ACCUMULATION_TIME = 45.0        # Maximum time to accumulate problem (45s for long problems)
-STABILITY_WINDOW = 2.5              # Seconds to check for content stability (interviewer pause tolerance)
-STABILITY_TOKEN_THRESHOLD = 3       # Max new tokens in stability window
+MAX_SILENCE_BEFORE_GROQ_CHECK = 8.0  # Seconds of silence before forcing Groq check (pause-based)
+MAX_SILENCE_AFTER_CODING = 5.0       # Seconds of silence after CODING confirmed before executing
+STABILITY_WINDOW = 4.0               # Seconds to check for content stability (longer to avoid cutting off)
+STABILITY_TOKEN_THRESHOLD = 2        # Max new tokens in stability window (more sensitive)
 
 # Completion requirements - balance short vs long questions
 MIN_PROBLEM_TOKENS = 15             # Minimum tokens for complete problem (more conservative)
@@ -102,6 +104,7 @@ class AudioProcessor:
         # State machine variables
         self._state = ProcessorState.IDLE
         self._problem_start_time = 0.0
+        self._last_speech_time = 0.0  # Track when user last spoke (for pause detection)
         self._problem_buffer = ""  # Accumulated problem statement
         self._last_transcript = ""
         self._last_token_count = 0
@@ -115,6 +118,7 @@ class AudioProcessor:
         # Classification tracking during accumulation
         self._coding_check_count = 0
         self._chitchat_check_count = 0
+        self._post_coding_chitchat_count = 0  # Track chitchat after CODING confirmed
         self._problem_score = 0.0  # Cumulative coding confidence (signal, not filter)
         self._accumulation_updates = 0
         
@@ -283,6 +287,7 @@ class AudioProcessor:
                     self._previous_state = self._state
                     self._state = ProcessorState.PROBLEM_ACCUMULATING
                     self._problem_start_time = current_time
+                    self._last_speech_time = current_time  # Initialize speech timer
                     self._problem_buffer = transcript
                     self._last_transcript = transcript
                     self._last_token_count = token_count
@@ -295,10 +300,37 @@ class AudioProcessor:
                 
                 elif self._state == ProcessorState.PROBLEM_ACCUMULATING:
                     # ─────────────────────────────────────────────────────
-                    # Check for timeout
+                    # PAUSE-BASED GROQ CHECK (not hardcoded timeout)
                     # ─────────────────────────────────────────────────────
-                    if current_time - self._problem_start_time > MAX_ACCUMULATION_TIME:
-                        print(f"[AudioProcessor] ⏰ Accumulation timeout ({MAX_ACCUMULATION_TIME}s) — resetting")
+                    silence_duration = current_time - self._last_speech_time
+                    
+                    if silence_duration >= MAX_SILENCE_BEFORE_GROQ_CHECK:
+                        buffer_tokens = len(self._problem_buffer.split())
+                        print(f"[AudioProcessor] 🤐 Long pause detected ({silence_duration:.1f}s silence, {buffer_tokens} tokens accumulated)")
+                        
+                        # ALWAYS check Groq after long pause (don't skip!)
+                        if self.groq_classifier and self._problem_buffer.strip():
+                            print(f"\n{'='*70}")
+                            print(f"[AudioProcessor] 📤 SENDING TO GROQ (PAUSE-TRIGGERED):")
+                            print(f"{'='*70}")
+                            print(self._problem_buffer)
+                            print(f"{'='*70}\n")
+                            
+                            print(f"[AudioProcessor] 🔍 Pause-triggered GPT-5.2 check")
+                            final_class, final_conf = self.groq_classifier.classify(self._problem_buffer)
+                            print(f"[AudioProcessor] 🔍 GPT-5.2 result: {final_class}")
+                            
+                            if final_class == "CODING":
+                                print(f"[AudioProcessor] ✅ GPT-5.2 says CODING - executing after pause")
+                                print(f"[AudioProcessor] 🚀 Executing: \"{self._problem_buffer[:100]}...\"")
+                                self._execute_action_async(self._problem_buffer)
+                                continue
+                            else:
+                                print(f"[AudioProcessor] 🚫 GPT-5.2 says {final_class} - resetting")
+                        else:
+                            print(f"[AudioProcessor] ⚠️ No Groq or empty buffer - resetting")
+                        
+                        # Reset after pause
                         self._previous_state = self._state
                         self._state = ProcessorState.RESET
                         continue
@@ -307,20 +339,41 @@ class AudioProcessor:
                     # ACCUMULATE new content (ALWAYS, no filtering!)
                     # ─────────────────────────────────────────────────────
                     if transcript and transcript != self._last_transcript:
-                        # Check if transcript is a continuation or new chunk
-                        if self._last_transcript and transcript.startswith(self._last_transcript[:20]):
-                            # Whisper returned extended version - use full transcript
-                            self._problem_buffer = transcript
-                        elif transcript not in self._problem_buffer:
+                        # ALWAYS APPEND - never replace the buffer
+                        if transcript not in self._problem_buffer:
                             # New chunk - append to buffer
-                            self._problem_buffer = (self._problem_buffer + " " + transcript).strip()
+                            if self._problem_buffer:
+                                self._problem_buffer = (self._problem_buffer + " " + transcript).strip()
+                            else:
+                                self._problem_buffer = transcript
                         
                         self._last_transcript = transcript
+                        self._last_speech_time = current_time  # Update speech time
                         self._accumulation_updates += 1
                         buffer_tokens = len(self._problem_buffer.split())
                         
                         # ─────────────────────────────────────────────────────
-                        # UPDATE PROBLEM_SCORE (signal only, never abort!)
+                        # EARLY GPT-5.2 VALIDATION (at 40 and 80 tokens)
+                        # ─────────────────────────────────────────────────────
+                        # Don't waste time accumulating if GPT says it's not coding
+                        if self.groq_classifier and buffer_tokens in [40, 80]:
+                            print(f"\n{'='*70}")
+                            print(f"[AudioProcessor] 📤 SENDING TO GPT-5.2 @{buffer_tokens} TOKENS (EARLY CHECK):")
+                            print(f"{'='*70}")
+                            print(self._problem_buffer)
+                            print(f"{'='*70}\n")
+                            
+                            early_class, early_conf = self.groq_classifier.classify(self._problem_buffer)
+                            print(f"[AudioProcessor] 🔍 Early GPT-5.2 check @{buffer_tokens}tok: {early_class} ({early_conf:.0%})")
+                            
+                            if early_class != "CODING":
+                                print(f"[AudioProcessor] 🚫 Early abort - GPT-5.2 says {early_class}")
+                                self._previous_state = self._state
+                                self._state = ProcessorState.RESET
+                                continue
+                        
+                        # ─────────────────────────────────────────────────────
+                        # UPDATE PROBLEM_SCORE (signal only)
                         # ─────────────────────────────────────────────────────
                         # Check heuristics on the full buffer periodically
                         if self._accumulation_updates % 3 == 0:
@@ -344,11 +397,19 @@ class AudioProcessor:
                         should_execute = True
                         
                         if self.groq_classifier:
-                            final_class, final_conf = self.groq_classifier.classify(self._problem_buffer)
-                            print(f"[AudioProcessor] 🔍 Groq final check: {final_class} ({final_conf:.0%})")
+                            print(f"\n{'='*70}")
+                            print(f"[AudioProcessor] 📤 SENDING TO GROQ (FINAL CHECK):")
+                            print(f"{'='*70}")
+                            print(self._problem_buffer)
+                            print(f"{'='*70}\n")
                             
-                            if final_class == "CHITCHAT":
-                                print(f"[AudioProcessor] 🚫 Groq says CHITCHAT — aborting")
+                            final_class, final_conf = self.groq_classifier.classify(self._problem_buffer)
+                            print(f"[AudioProcessor] 🔍 GPT-5.2 final check: {final_class} ({final_conf:.0%})")
+                            
+                            # Only execute if GPT-5.2 explicitly says CODING
+                            # Block UNCERTAIN and CHITCHAT
+                            if final_class != "CODING":
+                                print(f"[AudioProcessor] 🚫 GPT-5.2 says {final_class} — aborting (only CODING allowed)")
                                 self._previous_state = self._state
                                 self._state = ProcessorState.RESET
                                 should_execute = False
@@ -362,12 +423,76 @@ class AudioProcessor:
                                 should_execute = False
                         
                         if should_execute:
-                            print(f"[AudioProcessor] ✅ Problem complete ({reason}): {buffer_tokens} tokens, score: {self._problem_score:.0%}")
-                            print(f"[AudioProcessor] 🚀 Executing: \"{self._problem_buffer[:100]}...\"")
-                            self._execute_action_async(self._problem_buffer)
+                            # Don't execute yet! Transition to CODING_CONFIRMED and keep listening
+                            print(f"[AudioProcessor] ✅ GPT says CODING! Continuing to listen for more...")
+                            print(f"[AudioProcessor] 👂 Current buffer ({buffer_tokens} tokens): \"{self._problem_buffer[:80]}...\"")
+                            self._previous_state = self._state
+                            self._state = ProcessorState.CODING_CONFIRMED
+                            self._last_speech_time = current_time  # Reset speech timer
+                            self._post_coding_chitchat_count = 0  # Reset chitchat counter
                     else:
                         if self.debug:
                             print(f"[AudioProcessor] ⏳ Not complete yet: {reason}")
+                
+                elif self._state == ProcessorState.CODING_CONFIRMED:
+                    # ─────────────────────────────────────────────────────
+                    # POST-CODING CONTINUATION: Keep listening for more
+                    # ─────────────────────────────────────────────────────
+                    # GPT confirmed CODING, but interviewer might still be talking
+                    
+                    silence_duration = current_time - self._last_speech_time
+                    
+                    # Check for new speech
+                    if transcript and transcript != self._last_transcript:
+                        new_text = transcript
+                        
+                        # Check if this new text is CODING or CHITCHAT
+                        if self.groq_classifier and len(new_text.split()) >= 8:
+                            print(f"[AudioProcessor] 🔍 Checking if still CODING: '{new_text[:50]}...'")
+                            check_class, check_conf = self.groq_classifier.classify(new_text)
+                            print(f"[AudioProcessor] 🔍 Result: {check_class}")
+                            
+                            if check_class == "CHITCHAT":
+                                self._post_coding_chitchat_count += 1
+                                print(f"[AudioProcessor] ⚠️ Chitchat detected ({self._post_coding_chitchat_count}/2)")
+                                
+                                if self._post_coding_chitchat_count >= 2:
+                                    # 2 chitchat sentences = interviewer moved on, execute what we have!
+                                    buffer_tokens = len(self._problem_buffer.split())
+                                    print(f"[AudioProcessor] 🛑 2 chitchat sentences detected - executing current buffer")
+                                    print(f"[AudioProcessor] 🚀 EXECUTING BUFFER ({buffer_tokens} tokens):")
+                                    print(f"{'='*70}")
+                                    print(self._problem_buffer)
+                                    print(f"{'='*70}")
+                                    self._execute_action_async(self._problem_buffer)
+                                    continue
+                            else:
+                                # Still coding! Reset chitchat counter and append
+                                self._post_coding_chitchat_count = 0
+                        
+                        # Append new content (only if not chitchat overload)
+                        if transcript not in self._problem_buffer:
+                            if self._problem_buffer:
+                                self._problem_buffer = (self._problem_buffer + " " + transcript).strip()
+                            else:
+                                self._problem_buffer = transcript
+                        
+                        self._last_transcript = transcript
+                        self._last_speech_time = current_time
+                        buffer_tokens = len(self._problem_buffer.split())
+                        print(f"[AudioProcessor] 👂 Still listening (CODING confirmed)... ({buffer_tokens} tokens)")
+                        continue
+                    
+                    # Check for pause - if silent long enough, execute!
+                    if silence_duration >= MAX_SILENCE_AFTER_CODING:
+                        buffer_tokens = len(self._problem_buffer.split())
+                        print(f"[AudioProcessor] 🤐 Pause after CODING confirmed ({silence_duration:.1f}s)")
+                        print(f"[AudioProcessor] 🚀 EXECUTING FULL BUFFER ({buffer_tokens} tokens):")
+                        print(f"{'='*70}")
+                        print(self._problem_buffer)
+                        print(f"{'='*70}")
+                        self._execute_action_async(self._problem_buffer)
+                        continue
                 
                 elif self._state == ProcessorState.EXECUTING:
                     # Wait for execution to complete (non-blocking check)
@@ -376,7 +501,7 @@ class AudioProcessor:
                         self._state = ProcessorState.RESET
                 
                 elif self._state == ProcessorState.RESET:
-                    # Clear state and return to IDLE
+                    # Clear state and return to IDLE immediately
                     self.whisper.clear_buffer()
                     self._problem_buffer = ""
                     self._last_transcript = ""
@@ -391,7 +516,9 @@ class AudioProcessor:
                     self._state = ProcessorState.IDLE
                     
                     if self.debug:
-                        print("[AudioProcessor] 🔄 Reset to IDLE")
+                        print("[AudioProcessor] 🔄 Reset to IDLE (FAST)")
+                    # Skip sleep delay - immediately ready for next capture
+                    continue
                 
                 time.sleep(self.transcription_interval)
                 
@@ -738,8 +865,12 @@ class AudioProcessor:
             "solve the problem", 
             "solve it",
             "code this",
+            "code it out",
+            "code it",
+            "code that",
             "write the code",
             "implement this",
+            "implement it",
             "start coding",
             "please solve",
             "can you solve",
@@ -749,6 +880,8 @@ class AudioProcessor:
             "give me a solution",
             "write a function",
             "write a program",
+            "go ahead",
+            "get started",
             # Return/output indicators at end
             "return true or false",
             "return the result",
@@ -778,9 +911,29 @@ class AudioProcessor:
         # Stability window elapsed - check token growth
         new_tokens = token_count - self._last_token_count
         
-        if new_tokens >= STABILITY_TOKEN_THRESHOLD:
+        # LONG PROBLEM OVERRIDE: If we have 100+ tokens, check completeness even if still growing
+        # This prevents infinite resets on long, continuous problem statements
+        if token_count >= 100 and new_tokens >= STABILITY_TOKEN_THRESHOLD:
+            # Check if problem seems complete despite growth
+            io_keywords = ['input', 'output', 'return', 'print', 'given', 'returns']
+            task_phrases = ['you are given', 'your task is', 'determine', 'find the', 'check if']
+            has_io = any(kw in text_lower for kw in io_keywords)
+            has_task = any(phrase in text_lower for phrase in task_phrases)
+            
+            if has_io and has_task:
+                # Long problem with clear structure - proceed to completeness check
+                print(f"[AudioProcessor] ⚡ Long problem override (100+ tokens, structured) - forcing completion check")
+                # Don't return here - fall through to completeness checks below
+            else:
+                # Still growing but not structured enough - reset timer
+                self._stability_check_time = current_time
+                self._last_token_count = token_count
+                return (False, f"still_growing_{new_tokens}_tokens")
+        elif new_tokens >= STABILITY_TOKEN_THRESHOLD:
             # Still growing - reset timer
             self._stability_check_time = current_time
+            self._last_token_count = token_count
+            return (False, f"still_growing_{new_tokens}_tokens")
             self._last_token_count = token_count
             return (False, f"still_growing_{new_tokens}_tokens")
         
