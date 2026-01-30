@@ -14,6 +14,21 @@ from typing import Optional, Callable
 
 # Suppress ALL warnings before soundcard import (it warns from C threads)
 warnings.filterwarnings('ignore')
+# Specifically suppress soundcard warnings (they bypass normal filters from C extensions)
+warnings.filterwarnings('ignore', category=RuntimeWarning, module='soundcard')
+warnings.filterwarnings('ignore', message='data discontinuity')
+
+# Also suppress at import time
+import sys
+import os
+# Redirect stderr temporarily during soundcard import to suppress C-level warnings
+_original_stderr = sys.stderr
+try:
+    sys.stderr = open(os.devnull, 'w')
+    import soundcard as sc
+finally:
+    sys.stderr.close() if sys.stderr != _original_stderr else None
+    sys.stderr = _original_stderr
 
 
 class AudioCapture:
@@ -119,12 +134,10 @@ class AudioCapture:
         2. Check if silence (RMS < threshold)
         3. If not silence, send to callback
         """
-        # Suppress warnings inside capture thread (soundcard warns from C extensions)
+        # Additional warning suppression in capture thread
         warnings.filterwarnings('ignore')
         
         try:
-            import soundcard as sc
-            
             mic = sc.default_microphone()
             print(f"[AudioCapture] Using: {mic.name}")
             

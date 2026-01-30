@@ -173,9 +173,10 @@ def test_full_pipeline():
             local_whisper=whisper,
             classifier=classifier,
             on_coding_instruction=on_instruction,
-            transcription_interval=1.0,  # Check every 1 second
-            min_phrase_length=2,  # Lower threshold for testing
-            action_cooldown=3.0
+            transcription_interval=0.5,  # Check every 0.5 second
+            grace_timer=0.4,
+            pause_threshold=1.0,
+            debug=True
         )
         
         capture = AudioCapture(

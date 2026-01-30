@@ -28,6 +28,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # Also suppress TensorFlow/Keras at environment level
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'  # Suppress all TF logs (errors only)
 
+# Suppress soundcard warnings more aggressively (C-level warnings bypass Python filters)
+warnings.filterwarnings('ignore', category=RuntimeWarning)
+warnings.filterwarnings('ignore', message='data discontinuity')
+
+# Create a custom warning handler that suppresses everything
+def _suppress_all_warnings(message, category, filename, lineno, file=None, line=None):
+    pass
+
+warnings.showwarning = _suppress_all_warnings
+
 from config import *
 from core.ghost_hand import GhostHand
 from core.stealth_capture import StealthPerception
@@ -40,10 +50,11 @@ from utils.cleanup import Cleanup, get_cleanup
 # Audio processing (optional)
 AUDIO_AVAILABLE = False
 try:
-    from core.audio_capture import AudioCapture
+    from core.audio_capture import LoopbackAudioCapture
     from core.audio_processor import AudioProcessor
     from ai.local_whisper import LocalWhisper
-    from ai.instruction_classifier import InstructionClassifier
+    from ai.distilbert_classifier import DistilBERTClassifier
+    from config import AUDIO_WHISPER_DEVICE, AUDIO_WHISPER_COMPUTE
     AUDIO_AVAILABLE = True
 except ImportError:
     pass
@@ -182,31 +193,35 @@ class PhantomKey:
             try:
                 self.local_whisper = LocalWhisper(
                     model_size=AUDIO_WHISPER_MODEL,
-                    device="cpu",
-                    compute_type="int8",
+                    device=AUDIO_WHISPER_DEVICE,
+                    compute_type=AUDIO_WHISPER_COMPUTE,
                     buffer_duration=AUDIO_WHISPER_BUFFER
                 )
+                print(f"  ✓ Whisper: {AUDIO_WHISPER_MODEL} on {AUDIO_WHISPER_DEVICE}")
                 
-                self.classifier = InstructionClassifier()
+                # Use DistilBERT classifier (faster than RoBERTa)
+                self.classifier = DistilBERTClassifier()
+                print("  📦 Preloading DistilBERT classifier...")
+                self.classifier.load_model()  # Preload at startup
                 
                 self.audio_processor = AudioProcessor(
                     local_whisper=self.local_whisper,
                     classifier=self.classifier,
                     on_coding_instruction=self._on_audio_instruction,
                     transcription_interval=AUDIO_TRANSCRIPTION_INTERVAL,
+                    grace_timer=AUDIO_GRACE_TIMER,
                     pause_threshold=AUDIO_PAUSE_THRESHOLD,
-                    min_sentence_length=AUDIO_MIN_SENTENCE_LENGTH,
-                    action_cooldown=AUDIO_ACTION_COOLDOWN,
-                    debug=self.debug
+                    debug=self.debug,
+                    groq_api_key=os.getenv("GROQ_API_KEY")  # Fast final validation
                 )
                 
-                self.audio_capture = AudioCapture(
+                self.audio_capture = LoopbackAudioCapture(
                     window_duration=AUDIO_CHUNK_DURATION,
                     energy_threshold=AUDIO_ENERGY_THRESHOLD,
                     on_audio_window=self.audio_processor.on_audio_window
                 )
                 
-                print("  ✓ Audio Processing ready (local Whisper)")
+                print("  ✓ Audio Processing ready (heuristics + Groq final check)")
             except Exception as e:
                 print(f"  ⚠ Audio init failed: {e}")
                 self.audio_capture = None
@@ -374,29 +389,18 @@ class PhantomKey:
             if self.audio_capture:
                 self.audio_capture.pause()
             
-            # Capture screenshot
-            screenshot = self.perception.capture.capture_to_base64()
-            
             # Reset for fresh solution
             self.ghost_hand.eraser.reset()
             self.ghost_hand.buffer.clear()
             
-            # Process with AI (use dual-LLM if enabled)
-            print("🤖 Processing with AI...")
+            # ========================================
+            # AUDIO-ONLY: Skip Stage 1, go directly to Stage 2
+            # ========================================
+            print("🤖 Processing with AI (Audio-Only Mode)...")
             start_time = time.time()
             
-            if self.use_dual_llm:
-                code = self.brain.process_evidence_dual(
-                    images=[screenshot],
-                    audio_context=transcribed_text,
-                    instruction=None
-                )
-            else:
-                code = self.brain.process_evidence(
-                    images=[screenshot],
-                    audio_context=transcribed_text,
-                    instruction=None
-                )
+            # Use brain.process_audio_only() - skips vision, goes straight to Stage 2
+            code = self.brain.process_audio_only(transcribed_text)
             
             print(f"⏱ AI response: {time.time() - start_time:.1f}s")
             
