@@ -85,18 +85,11 @@ YOUR RESPONSE (one word only):"""
                 max_completion_tokens=100
             )
             
-            # Debug: Print full response object
-            print(f"[Classifier] 🔍 Raw response: {response}", flush=True)
-            print(f"[Classifier] 🔍 Choices: {response.choices}", flush=True)
-            
             if not response.choices:
                 print(f"[Classifier] ❌ No choices in response!", flush=True)
                 return ("CHITCHAT", 0.90)
             
             message = response.choices[0].message
-            print(f"[Classifier] 🔍 Message object: {message}", flush=True)
-            print(f"[Classifier] 🔍 Content: '{message.content}'", flush=True)
-            print(f"[Classifier] 🔍 Finish reason: {response.choices[0].finish_reason}", flush=True)
             
             # Check if content is None or empty
             if message.content is None:

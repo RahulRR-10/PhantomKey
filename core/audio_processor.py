@@ -37,7 +37,7 @@ PROBLEM_DETECTION_THRESHOLD = 0.55  # Minimum to detect coding problem (start ac
 MIN_TOKENS_FOR_DETECTION = 2       # Minimum tokens before initial classification (lowered for responsiveness)
 
 # Timing constants for problem accumulation
-MAX_SILENCE_BEFORE_GROQ_CHECK = 8.0  # Seconds of silence before forcing Groq check (pause-based)
+MAX_SILENCE_BEFORE_GROQ_CHECK = 4.0  # Seconds of silence before forcing Groq check (pause-based)
 MAX_SILENCE_AFTER_CODING = 5.0       # Seconds of silence after CODING confirmed before executing
 STABILITY_WINDOW = 4.0               # Seconds to check for content stability (longer to avoid cutting off)
 STABILITY_TOKEN_THRESHOLD = 2        # Max new tokens in stability window (more sensitive)
@@ -311,12 +311,6 @@ class AudioProcessor:
                         
                         # ALWAYS check Groq after long pause (don't skip!)
                         if self.groq_classifier and self._problem_buffer.strip():
-                            print(f"\n{'='*70}")
-                            print(f"[AudioProcessor] 📤 SENDING TO GROQ (PAUSE-TRIGGERED):")
-                            print(f"{'='*70}")
-                            print(self._problem_buffer)
-                            print(f"{'='*70}\n")
-                            
                             print(f"[AudioProcessor] 🔍 Pause-triggered GPT-5.2 check")
                             final_class, final_conf = self.groq_classifier.classify(self._problem_buffer)
                             print(f"[AudioProcessor] 🔍 GPT-5.2 result: {final_class}")
@@ -398,12 +392,6 @@ class AudioProcessor:
                         should_execute = True
                         
                         if self.groq_classifier:
-                            print(f"\n{'='*70}")
-                            print(f"[AudioProcessor] 📤 SENDING TO GROQ (FINAL CHECK):")
-                            print(f"{'='*70}")
-                            print(self._problem_buffer)
-                            print(f"{'='*70}\n")
-                            
                             final_class, final_conf = self.groq_classifier.classify(self._problem_buffer)
                             print(f"[AudioProcessor] 🔍 GPT-5.2 final check: {final_class} ({final_conf:.0%})")
                             

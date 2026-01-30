@@ -708,6 +708,99 @@ class ContextBrain:
             with self.processing_lock:
                 self.is_processing = False
     
+    def process_audio_only(self, audio_instruction: str) -> str:
+        """
+        Process audio instruction directly to Stage 2 (skip vision analysis).
+        
+        This bypasses Stage 1 (screenshot + GPT-4o vision) and sends the
+        audio instruction directly to Stage 2 (GPT-4.1 code generation).
+        
+        Args:
+            audio_instruction: Transcribed audio instruction
+            
+        Returns:
+            Generated code string
+        """
+        with self.processing_lock:
+            if self.is_processing:
+                print("[ContextBrain] Already processing, please wait...")
+                return ""
+            self.is_processing = True
+        
+        try:
+            # ========================================
+            # SKIP STAGE 1: No vision analysis
+            # ========================================
+            print("\n" + "="*60)
+            print("🎤 AUDIO-ONLY MODE: Skipping Stage 1 Vision")
+            print("="*60)
+            
+            # Create minimal vision context (empty/placeholder)
+            vision_context = {
+                "ide": {"platform": "unknown", "mode": "unknown"},
+                "cursor": {"line": 1, "column": 1},
+                "next_line_content": "",
+                "task": {"problem_visible": True, "problem_summary": audio_instruction}
+            }
+            
+            # ========================================
+            # STAGE 2: Code Generation (GPT-4.1)
+            # ========================================
+            if self.debug:
+                winsound.Beep(600, 150)  # Beep for coding stage
+            
+            print("\n" + "="*60)
+            print("🤖 STAGE 2: Code Generation (GPT-4.1)")
+            print("="*60)
+            
+            # Build coding messages with audio instruction
+            coding_messages = build_coding_messages(
+                vision_context,
+                instruction=audio_instruction,
+                programmatic_context=None
+            )
+            
+            # Generate code
+            code = self.ai_client_dual.generate_code(coding_messages, sanitize=False)
+            
+            # Extract and print debug analysis if present
+            code = self._extract_and_print_analysis(code)
+            
+            # Sanitize code
+            code = sanitize_code(code)
+            
+            # Update session memory
+            self.session_memory.add_user_turn([], f"[Audio]: {audio_instruction}")
+            self.session_memory.add_assistant_turn(code)
+            
+            # Notify callback if set
+            if self.on_code_ready:
+                self.on_code_ready(code)
+            
+            if self.debug:
+                winsound.Beep(1000, 200)  # Success beep
+            
+            print(f"\n✅ Audio-only processing complete ({len(code)} chars generated)")
+            print("="*60 + "\n")
+            
+            return code
+            
+        except Exception as e:
+            error_msg = f"Audio-only processing error: {e}"
+            print(f"[ContextBrain] {error_msg}")
+            
+            if self.on_error:
+                self.on_error(error_msg)
+            
+            import traceback
+            traceback.print_exc()
+            
+            return ""
+            
+        finally:
+            with self.processing_lock:
+                self.is_processing = False
+    
     async def process_evidence_async(
         self,
         images: list[str],

@@ -389,29 +389,18 @@ class PhantomKey:
             if self.audio_capture:
                 self.audio_capture.pause()
             
-            # Capture screenshot
-            screenshot = self.perception.capture.capture_to_base64()
-            
             # Reset for fresh solution
             self.ghost_hand.eraser.reset()
             self.ghost_hand.buffer.clear()
             
-            # Process with AI (use dual-LLM if enabled)
-            print("🤖 Processing with AI...")
+            # ========================================
+            # AUDIO-ONLY: Skip Stage 1, go directly to Stage 2
+            # ========================================
+            print("🤖 Processing with AI (Audio-Only Mode)...")
             start_time = time.time()
             
-            if self.use_dual_llm:
-                code = self.brain.process_evidence_dual(
-                    images=[screenshot],
-                    audio_context=transcribed_text,
-                    instruction=None
-                )
-            else:
-                code = self.brain.process_evidence(
-                    images=[screenshot],
-                    audio_context=transcribed_text,
-                    instruction=None
-                )
+            # Use brain.process_audio_only() - skips vision, goes straight to Stage 2
+            code = self.brain.process_audio_only(transcribed_text)
             
             print(f"⏱ AI response: {time.time() - start_time:.1f}s")
             
