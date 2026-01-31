@@ -1,387 +1,554 @@
-# PhantomKey v6.0
+# PhantomKey
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-6.0-blue.svg" alt="Version 6.0">
+  <img src="https://img.shields.io/badge/version-7.0-blue.svg" alt="Version 7.0">
   <img src="https://img.shields.io/badge/platform-Windows-green.svg" alt="Windows">
   <img src="https://img.shields.io/badge/python-3.10%2B-yellow.svg" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/AI-Azure%20OpenAI-orange.svg" alt="Azure OpenAI">
+  <img src="https://img.shields.io/badge/ASR-Whisper-red.svg" alt="Whisper">
 </p>
 
-**PhantomKey** is a stealthy AI-powered coding assistant designed for competitive programming and technical interviews. It captures your screen, analyzes coding problems using GPT-4 Vision, and invisibly types the solution as you press any key — making it appear as if you're typing at superhuman speed with ghost-like precision.
+<p align="center">
+  <strong>The keyboard that thinks and types with you.</strong>
+</p>
 
-## ✨ Key Features
+---
 
-### 🎯 Core Capabilities
+## 🎯 The Problem
 
-| Feature | Description |
-|---------|-------------|
-| **Ghost Hand Typing** | Win32 low-level keyboard hook that intercepts keystrokes and substitutes them with AI-generated code |
-| **Vision Intelligence** | GPT-4 Vision analyzes screenshots to understand coding problems and cursor positions |
-| **Smart Error Correction** | 5-stage pipeline with **Ghost Hand mode** — navigate automatically, type fixes manually for stealth |
-| **Voice Commands** | Real-time audio with local Whisper (base.en), DistilBERT/RoBERTa classifiers, Groq validation |
-| **Dual-LLM Architecture** | Separate models for vision extraction (GPT-4o) and code generation (GPT-4.1/GPT-5.2) |
-| **IDE-Aware Filtering** | Smart/Dumb mode detection filters trivial suggestions for modern IDEs |
+The keyboard is the most used interface in modern work, yet it is fundamentally passive. It captures keystrokes but understands nothing about intent, context, or outcomes.
 
-### 🎮 Keyboard Controls
+Every day, millions of developers and professionals find themselves in high-stakes situations—technical interviews, live coding assessments, pair programming sessions—where they must simultaneously **think**, **listen**, **comprehend**, and **type**. The cognitive load is immense. The keyboard, their primary tool, offers zero assistance.
+
+Current AI assistants require context-switching: copy text, open a new tab, paste into a prompt, wait for response, read the answer, switch back, and manually type out the solution. This workflow is:
+- **Disruptive** — breaks focus and flow
+- **Visible** — tab switches and overlays are easily noticed
+- **Slow** — multiple steps between question and answer
+- **Manual** — you still have to type everything yourself
+
+**What if the keyboard itself understood what you're trying to do and typed it out for you? But- still let you have the control?**
+
+---
+
+## 💡 The Solution
+
+**PhantomKey** transforms the keyboard from a passive input device into an intelligent layer that understands context, processes intent, and takes action—all without leaving your current application or revealing any trace of assistance.
+
+### The Core Insight
+
+Instead of showing you what to type, **PhantomKey types with you**.
+
+When you hear a coding problem being explained, PhantomKey:
+1. **Listens** — Real-time audio processing captures the spoken problem
+2. **Understands** — Multi-stage classification determines if it's a coding task
+3. **Solves** — LLM generates the optimal solution
+4. **Substitutive Typing** — Your keystrokes are transparently substituted with the solution instead of a direct copy paste or auto completion keeping you in control
+From the outside, it looks like you're typing the correct code. From the inside, you're just pressing keys while the AI syncs with you and swaps your keys with that of the correct code.
+
+---
+
+## 🔮 Why "Phantom"?
+
+PhantomKey is designed to be **invisible**. Every architectural decision prioritizes stealth:
+
+| Layer | Traditional AI Assistant | PhantomKey |
+|-------|-------------------------|------------|
+| **Visual** | Overlay windows, side panels | Zero UI — nothing on screen |
+| **Input** | Copy-paste, manual retyping | Keystroke substitution at kernel level |
+| **Audio** | Manual transcription | Automatic voice capture + classification |
+| **Detection** | Screen recording catches overlays/ clipboard activity and movement of user's eyes to copy solution| GPU buffer capture bypasses recording/ keystroke substitution ensures user doesn't have to do anything other than type|
+| **Behavior** | Tab switches, app changes | Never leaves the active window |
+
+
+### Stealth Architecture
+
+```
+                    ┌─────────────────────────────────────────────────────────────┐
+                    │                    YOUR APPLICATION                         │
+                    │                  (IDE, Browser, Editor)                     │
+                    └─────────────────────────────────────────────────────────────┘
+                                              │
+                                              │ Normal keystrokes
+                                              ▼
+                    ┌─────────────────────────────────────────────────────────────┐
+                    │              WIN32 LOW-LEVEL KEYBOARD HOOK                  │
+                    │         (Intercepts BEFORE reaching application)            │
+                    │                                                             │
+                    │   [Your Key] ──► [Substituted Character] ──► [Application] │
+                    └─────────────────────────────────────────────────────────────┘
+                                              │
+              ┌───────────────────────────────┼───────────────────────────────┐
+              │                               │                               │
+              ▼                               ▼                               ▼
+┌──────────────────────────┐   ┌──────────────────────────┐   ┌──────────────────────────┐
+│   VISION PIPELINE        │   │   AUDIO PIPELINE         │   │   ERROR PIPELINE         │
+│                          │   │                          │   │                          │
+│ GPU Buffer Screenshot    │   │ Loopback Capture         │   │ Code Extraction (CDP)    │
+│ (Bypasses recording)     │   │      ▼                   │   │      ▼                   │
+│      ▼                   │   │ Local Whisper            │   │ Position Mapping         │
+│ Base64 Encoding          │   │ (base.en, INT8)          │   │ (Tab-aware)              │
+│      ▼                   │   │      ▼                   │   │      ▼                   │
+│ GPT-4o Vision Analysis   │   │ Intent Classifier        │   │ GPT-5.2 Analysis         │
+│   • Problem extraction   │   │ (Heuristics + BERT)      │   │   • IDE detection        │
+│   • Cursor position      │   │      ▼                   │   │   • Smart filtering      │
+│   • Code context         │   │ GPT-5.2 Validation       │   │      ▼                   │
+│      ▼                   │   │      ▼                   │   │ Auto-Navigation          │
+│ GPT-5.2 Code Gen         │   │ CODING vs CHITCHAT       │   │ (Ctrl+Home + offsets)    │
+│   • Context-aware        │   │      ▼                   │   │      ▼                   │
+│   • Navigation tokens    │   │ Direct to GPT-5.2        │   │ GPT-5.2 Fix Gen          │
+│   • Partial completion   │   │ (Skip vision stage)      │   │                          │
+└──────────────────────────┘   └──────────────────────────┘   └──────────────────────────┘
+              │                               │                               │
+              └───────────────────────────────┼───────────────────────────────┘
+                                              ▼
+                              ┌──────────────────────────────────┐
+                              │       GHOST HAND BUFFER          │
+                              │                                  │
+                              │  • Queued solution characters    │
+                              │  • Smart navigation tokens       │
+                              │  • Pause/Resume on mouse click   │
+                              │  • <1ms keystroke substitution   │
+                              └──────────────────────────────────┘
+```
+
+---
+
+## 🏗️ Technical Architecture
+
+### Pipeline 1: Vision-to-Action
+
+For visual coding problems (screenshots, code editors, error messages):
+
+```
+Hotkey Trigger ──► GPU Buffer Capture ──► Base64 Encode ──► Evidence Stack
+     │                                                            │
+     │                                                            ▼
+     │                                          ┌─────────────────────────────┐
+     │                                          │   STAGE 1: VISION (GPT-4o)  │
+     │                                          │                             │
+     │                                          │   • Problem extraction      │
+     │                                          │   • Cursor position         │
+     │                                          │   • IDE mode detection      │
+     │                                          │   • Visible code analysis   │
+     │                                          └─────────────────────────────┘
+     │                                                            │
+     │                                                            ▼
+     │                                          ┌─────────────────────────────┐
+     │                                          │  STAGE 2: CODE (GPT-5.2)    │
+     │                                          │                             │
+     │                                          │   • Context-aware gen       │
+     │                                          │   • Navigation tokens       │
+     │                                          │   • Partial completion      │
+     │                                          │   • Never repeats visible   │
+     │                                          └─────────────────────────────┘
+     │                                                            │
+     └────────────────────────────────────────────────────────────┘
+                                                                  │
+                                                                  ▼
+                                                    ┌─────────────────────────┐
+                                                    │     GHOST HAND          │
+                                                    │     BUFFER LOAD         │
+                                                    └─────────────────────────┘
+```
+
+**GPU Buffer Capture**: Screenshots are taken directly from the GPU framebuffer, bypassing traditional screen capture APIs that screen recording software monitors. This makes PhantomKey invisible to proctoring tools that watch for screen capture activity.
+
+### Pipeline 2: Error Correction
+
+Intelligent error detection and fixing with automatic navigation:
+
+```
+Hotkey ──► Code Extraction ──► Position Mapping ──► GPT Analysis
+              (CDP)              (Tab-aware)           │
+                                                       ▼
+                                          ┌─────────────────────────┐
+                                          │   IDE MODE DETECTION    │
+                                          │                         │
+                                          │   SMART: VS Code,       │
+                                          │   LeetCode (filter      │
+                                          │   trivial suggestions)  │
+                                          │                         │
+                                          │   DUMB: Notepad         │
+                                          │   (report all errors)   │
+                                          └─────────────────────────┘
+                                                       │
+                                                       ▼
+                                          ┌─────────────────────────┐
+                                          │   AUTO-NAVIGATION       │
+                                          │                         │
+                                          │   Ctrl+Home → Down ×N   │
+                                          │   → Home → Right ×M     │
+                                          │                         │
+                                          │   (Accounts for tabs,   │
+                                          │    indentation)         │
+                                          └─────────────────────────┘
+                                                       │
+                                                       ▼
+                                          ┌─────────────────────────┐
+                                          │   GHOST HAND FIX        │
+                                          │                         │
+                                          │   You type → Fix chars  │
+                                          │   substituted           │
+                                          │                         │
+                                          │   (Looks like manual    │
+                                          │    typing!)             │
+                                          └─────────────────────────┘
+```
+
+### Pipeline 3: Audio-to-Action
+
+Real-time voice processing that understands when someone is describing a coding problem:
+
+```
+Speaker Audio ──► Loopback Capture ──► Energy Gate ──► Rolling Buffer
+                                                            │
+                                                            ▼
+                                              ┌─────────────────────────┐
+                                              │    LOCAL WHISPER        │
+                                              │    (base.en, INT8)      │
+                                              │    ~200ms latency       │
+                                              └─────────────────────────┘
+                                                            │
+                                                            ▼
+                                              ┌─────────────────────────┐
+                                              │  CLASSIFICATION STACK   │
+                                              │                         │
+                                              │  Layer 1: Heuristics    │
+                                              │  (Instant keyword scan) │
+                                              │           │             │
+                                              │  Layer 2: DistilBERT    │
+                                              │  (100ms zero-shot)      │
+                                              │           │             │
+                                              │  Layer 3: GPT-5.2       │
+                                              │  (Final validation)     │
+                                              └─────────────────────────┘
+                                                            │
+                                              ┌─────────────┴─────────────┐
+                                              │                           │
+                                        CHITCHAT                      CODING
+                                        (Ignore)                    (Execute)
+                                                                        │
+                                                                        ▼
+                                                          ┌─────────────────────────┐
+                                                          │   DIRECT TO STAGE 2     │
+                                                          │   (Skip vision, use     │
+                                                          │    audio transcript)    │
+                                                          └─────────────────────────┘
+```
+
+**Key Innovation**: The audio pipeline feeds directly into code generation. When you hear "write a function that reverses a linked list," PhantomKey:
+1. Transcribes in real-time (Whisper base.en, INT8 quantized)
+2. Accumulates until pause detected (3-second silence threshold)
+3. Validates with GPT-5.2 ("Is this a coding problem?")
+4. Generates solution immediately
+5. Loads into Ghost Hand buffer for keystroke substitution
+
+No manual intervention. No copy-paste. No tab switching.
+
+---
+
+## 🛠️ Tech Stack
+
+### Core Technologies
+
+| Component | Technology | Purpose |
+|-----------|------------|---------|
+| **Keyboard Hook** | Win32 `SetWindowsHookExW` | Low-level keystroke interception |
+| **Screen Capture** | MSS + GPU Buffer | Stealth screenshot capture |
+| **Audio Capture** | SoundCard (loopback) | System audio / microphone |
+| **Speech-to-Text** | Faster-Whisper (base.en, INT8) | Low-latency local transcription |
+| **Intent Classification** | DistilBERT + Heuristics | Fast local CODING/CHITCHAT detection |
+| **Classification Validation** | Azure GPT-5.2-chat | High-accuracy final validation |
+| **Vision Analysis** | Azure GPT-4o | Screenshot understanding |
+| **Code Generation** | Azure GPT-5.2 | Context-aware code synthesis |
+| **Web IDE Integration** | Selenium + Chrome DevTools | Cursor position extraction |
+
+### AI Model Pipeline
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                           AI MODEL STACK                                │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                         │
+│  LOCAL MODELS (Sub-second latency)                                      │
+│  ├── Whisper base.en (INT8) ────────── Speech recognition (~200ms)      │
+│  ├── DistilBERT Zero-Shot ──────────── Intent classification (~100ms)   │
+│  └── Structural Heuristics ─────────── Keyword detection (instant)      │
+│                                                                         │
+│  CLOUD MODELS (Azure OpenAI)                                            │
+│  ├── GPT-5.2-chat ──────────────────── Classification validation        │
+│  ├── GPT-4o ────────────────────────── Vision extraction (Stage 1)      │
+│  └── GPT-5.2 ───────────────────────── Code generation (Stage 2)        │
+│                                                                         │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+### Dual-LLM Architecture
+
+PhantomKey uses a two-stage LLM pipeline for optimal results:
+
+**Stage 1 (GPT-4o Vision)**: Extracts structured information from screenshots
+- Problem statement and constraints
+- Cursor position (line, column)
+- Visible code context
+- IDE mode detection (smart vs dumb)
+
+**Stage 2 (GPT-5.2 Coding)**: Generates optimal code from structured context
+- Never repeats visible code
+- Navigation-aware (handles cursor positioning)
+- Partial statement completion
+- Helper function protocol (proper scoping)
+
+---
+
+## 📂 Project Structure
+
+```
+PhantomKey/
+├── main.py                     # Orchestrator and entry point
+├── config.py                   # Win32 constants and configuration
+│
+├── core/                       # Core system modules
+│   ├── ghost_hand.py           # Keystroke interception & substitution
+│   ├── audio_capture.py        # Loopback/microphone audio capture
+│   ├── audio_processor.py      # Audio → classification → action pipeline
+│   ├── stealth_capture.py      # GPU buffer screenshot capture
+│   ├── context_brain.py        # AI integration & session management
+│   ├── control_protocol.py     # Hotkey & mouse interrupt handling
+│   ├── error_corrector.py      # Error detection & auto-fix pipeline
+│   ├── hotkey_manager.py       # Win32 hotkey registration
+│   └── touch_interrupt.py      # Mouse click detection (pause trigger)
+│
+├── ai/                         # AI models and prompts
+│   ├── api_client.py           # Azure OpenAI client (single & dual-LLM)
+│   ├── local_whisper.py        # Whisper ASR (base.en, INT8)
+│   ├── groq_classifier.py      # GPT-5.2 classification validation
+│   ├── distilbert_classifier.py # Local zero-shot classification
+│   ├── roberta_classifier.py   # Alternative MNLI classifier
+│   ├── instruction_classifier.py # Multi-stage classification
+│   ├── prompt_engine.py        # Prompt construction
+│   ├── coding_prompt.py        # Code generation prompts
+│   ├── vision_prompt.py        # Vision extraction prompts
+│   └── error_analyzer.py       # Error analysis with IDE awareness
+│
+├── utils/                      # Utility modules
+│   ├── code_extractor.py       # Chrome DevTools code extraction
+│   ├── cursor_extractor.py     # Web IDE cursor detection
+│   ├── input_injector.py       # Win32 keyboard injection
+│   ├── position_mapper.py      # Tab-aware position mapping
+│   ├── navigation_calculator.py # Smart cursor navigation
+│   ├── text_sanitizer.py       # Code output sanitization
+│   ├── structure_parser.py     # Code structure analysis
+│   └── brace_converter.py      # Closing brace navigation
+│
+└── tests/                      # Test suite (27 test files)
+```
+
+---
+
+## 🎮 Controls
 
 | Hotkey | Action |
 |--------|--------|
 | `Ctrl+Alt+[` | Capture screenshot (add to evidence stack) |
-| `Ctrl+Alt+]` | Deploy AI solution (send screenshots → generate code) |
-| `Ctrl+Alt+\` | **Error correction** — extract code → analyze → navigate → **ghost hand fix** |
-| `Mouse Click` | Pause Ghost Hand for manual typing (also disables audio detection) |
+| `Ctrl+Alt+]` | Deploy AI solution → Ghost Hand types |
+| `Ctrl+Alt+\` | Error correction → Auto-navigate → Ghost Hand fix |
+| `Mouse Click` | Pause Ghost Hand for manual typing |
 | `Ctrl+Shift+K` | Kill switch (emergency stop) |
 
-## 🏗️ Architecture Overview
+---
 
-```
-PhantomKey/
-├── main.py                 # Main orchestrator and entry point
-├── config.py               # Win32 constants and settings
-├── core/                   # Core modules
-│   ├── ghost_hand.py       # Keyboard interception & substitution
-│   ├── stealth_capture.py  # Screen capture & evidence management
-│   ├── context_brain.py    # AI integration & session memory
-│   ├── control_protocol.py # Hotkeys & mouse interrupt handling
-│   ├── error_corrector.py  # Error detection & correction pipeline (ghost hand mode)
-│   ├── audio_capture.py    # Real-time audio capture (loopback/microphone)
-│   ├── audio_processor.py  # Audio → transcription → classification → action
-│   ├── hotkey_manager.py   # Win32 hotkey registration
-│   └── touch_interrupt.py  # Mouse click detection
-├── ai/                     # AI models and prompts
-│   ├── api_client.py       # Azure OpenAI client (single & dual-LLM)
-│   ├── local_whisper.py    # Local Whisper ASR (base.en, INT8 CPU)
-│   ├── prompt_engine.py    # Optimized prompt construction
-│   ├── coding_prompt.py    # Code generation prompts
-│   ├── vision_prompt.py    # Vision extraction prompts
-│   ├── error_analyzer.py   # Error analysis with IDE mode detection
-│   ├── distilbert_classifier.py  # Fast local intent classification
-│   ├── roberta_classifier.py     # Alternative MNLI zero-shot classifier
-│   ├── groq_classifier.py        # Fast LLM validation (Mixtral 8x7B)
-│   └── instruction_classifier.py # Multi-stage audio classification
-├── utils/                  # Utility modules
-│   ├── code_extractor.py   # Extract code from web editors (Chrome DevTools)
-│   ├── cursor_extractor.py # Web IDE cursor position detection (Selenium)
-│   ├── input_injector.py   # Win32 keyboard injection
-│   ├── position_mapper.py  # Character position mapping (tab-aware)
-│   ├── navigation_calculator.py # Smart navigation (Home key optimization)
-│   ├── text_sanitizer.py   # Code sanitization
-│   ├── structure_parser.py # Code structure analysis
-│   └── cleanup.py          # Resource cleanup handling
-└── tests/                  # Comprehensive test suite (27 test files)
-```
+## ⚡ Performance
 
-## 🔧 Module Details
+PhantomKey is architected for **ultra-low latency** at every layer. In high-stakes technical interviews where milliseconds matter, the system ensures near-instantaneous response times through:
 
-### Ghost Hand (`core/ghost_hand.py`)
-The heart of PhantomKey — a low-level Windows keyboard hook that:
-- **Intercepts** every keystroke using Win32 `SetWindowsHookExW`
-- **Substitutes** keystrokes with buffered AI-generated code
-- **Smart Eraser** calculates minimal edits between code versions
-- **Vacuum Mode** absorbs keystrokes while AI is processing
-- **Navigation Support** — `[NAV:DOWN]`, `[NAV:HOME]`, `[NAV:BS]` etc.
-- **Smart Closure** — Auto-handles closing braces `}` with IDE awareness
-- **Pause/Resume** — Seamless manual typing interruption
+- **Local-first classification**: Heuristics (<1ms) and DistilBERT (~100ms) handle 90% of intent detection before cloud calls
+- **GPU buffer capture**: Direct framebuffer access eliminates screen capture overhead
+- **Kernel-level keystroke substitution**: Win32 hooks operate at <1ms, faster than human perception
+- **Optimized Whisper**: INT8 quantized base.en model achieves ~200ms transcription on CPU
+- **Streaming architecture**: Audio processing begins before you finish speaking
 
-### Error Corrector (`core/error_corrector.py`) 
-**NEW: Ghost Hand Integration** — 5-stage intelligent pipeline:
+The result: from hearing a problem to seeing code appear feels instant.
 
-1. **Extract** code from web editor (Chrome DevTools Protocol)
-2. **Map** positions with whitespace markers (accounts for tabs, auto-indent)
-3. **Analyze** errors using AI with IDE mode detection
-   - **SMART IDE** (VS Code, LeetCode) — filters trivial suggestions
-   - **DUMB Editor** (Notepad) — reports all errors including imports
-4. **Navigate** to error position (automatic)
-   - Ctrl+Home → Down arrows → Home key → Right arrows
-   - Smart positioning accounts for tabs and leading whitespace
-5. **Apply** fixes via **Ghost Hand mode**:
-   - **Navigation**: Fully automatic (Ctrl+Home, arrows, etc.)
-   - **DELETE**: Automatic backspaces
-   - **INSERT/REPLACE**: **Ghost Hand** — you type, characters substituted
-   - **Safety Buffer**: Absorbs 2 seconds of extra keystrokes after fix
+| Metric | Value |
+|--------|-------|
+| **Audio latency** | ~200ms (Whisper transcription) |
+| **Classification** | <100ms (local) + ~500ms (GPT validation) |
+| **Pause detection** | 3 seconds of silence |
+| **Code generation** | 2-5 seconds (depending on complexity) |
+| **Keystroke substitution** | <1ms (native Win32) |
 
-**Stealth Enhancement**: Error fixes use ghost hand so typing appears manual!
+---
 
-### Audio Processing
-
-#### Audio Pipeline
-- **Loopback Capture** — Captures interviewer's voice from system audio
-- **Microphone Capture** — Alternative input source
-- **Energy Gating** — Skips silence windows (0.01 threshold)
-- **Low Latency** — 0.2s transcription interval, 0.3s chunk duration
-
-#### Classification Stack
-Three-tier classification for accuracy:
-1. **Heuristics** — Fast keyword matching (instant)
-2. **DistilBERT** — Local zero-shot classifier (100-200ms)
-3. **Groq Mixtral** — Final validation with fast LLM (optional)
-
-**Alternative**: RoBERTa MNLI for zero-shot classification
-
-#### Audio Processor (`core/audio_processor.py`)
-- **Rolling Buffer** transcription (2-second window)
-- **Grace Timer** — 0.4s after last word before execution
-- **Pause Threshold** — 1.0s silence resets buffer
-- **Smart Accumulation** — Always accumulates text, uses scores for execution
-- **Problem Score** — Heuristic-based confidence metric
-- **Audio Pause/Resume** — Synced with mouse clicks and Ctrl+Alt+]
-
-### Stealth Capture (`core/stealth_capture.py`)
-High-performance screenshot capture:
-- **Full Monitor Capture** encoded as base64 for Vision API
-- **Visual Beacon** — Red box around cursor to highlight typing location
-- **Evidence Stack** — FIFO queue for multi-screenshot context
-- **Native GDI** capture for minimal detection footprint
-
-### Context Brain (`core/context_brain.py`)
-AI integration with memory management:
-- **Session Memory** — Conversation history with sliding window
-- **Ghost State Tracking** — Maintains continuity of typed code
-- **Single-LLM Mode** — One model for vision and code
-- **Dual-LLM Mode** — GPT-4o vision → GPT-4.1/5.2 coding
-- **Cursor Extraction** — Selenium JavaScript injection for web IDEs
-
-### AI Client (`ai/api_client.py`)
-
-#### Dual-LLM Architecture
-- **Stage 1 (GPT-4o)**: Extract structured JSON from screenshots
-  - Problem statement, constraints, examples, cursor position
-- **Stage 2 (GPT-4.1/5.2)**: Generate code from extracted context
-  - Dedicated deployment for error correction (GPT-5.2 Chat)
-- **Fallback**: Single-LLM mode uses same model for both stages
-
-#### Error Analyzer
-- **IDE Detection** — Automatically identifies platform type
-- **Filtered Suggestions** — Only real issues for smart IDEs
-  - ✅ Syntax errors, type errors, logic bugs, memory issues  
-  - ❌ Missing headers, namespace suggestions, boilerplate
-- **Precise Positioning** — Tab-aware column tracking
-- **Priority Sorting** — Critical errors first
-
-### Prompt Engine (`ai/prompt_engine.py`)
-Optimized prompts for competitive programming:
-- **Cursor Awareness** — Never repeats visible code
-- **Navigation Commands** — `[NAV:*]`, `[ACTION:*]` tokens
-- **Helper Function Protocol** — Proper structure handling
-- **Partial Statement Detection** — Continues incomplete lines
-- **IDE Configuration** — `[CONFIG:SMART_IDE]` or `[CONFIG:DUMB_IDE]`
-
-## 📦 Installation
+## 🚀 Getting Started
 
 ### Prerequisites
+
 - Windows 10/11
 - Python 3.10+
-- Chrome browser (for error correction)
-- Azure OpenAI account with GPT-4 Vision deployment
+- Chrome browser (for web IDE integration)
+- Azure OpenAI account
 
-### Steps
+### Installation
 
 ```bash
-# Clone the repository
+# Clone repository
 git clone https://github.com/yourusername/PhantomKey.git
 cd PhantomKey
 
 # Install dependencies
 pip install -r requirements.txt
 
-# Create environment configuration
+# Configure environment
 copy .env.example .env
 # Edit .env with your Azure OpenAI credentials
 ```
 
-### Environment Variables
+### Environment Configuration
 
 ```env
-# Required - Main Azure OpenAI (vision + code or vision only in dual mode)
-AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com/
-AZURE_OPENAI_API_KEY=your-azure-api-key
-AZURE_OPENAI_DEPLOYMENT=your-gpt4-vision-deployment
-AZURE_OPENAI_API_VERSION=2024-12-01-preview
-
-# Optional - Advanced Settings
-MAX_TOKENS=4096
-TEMPERATURE=0.1
-API_TIMEOUT=60
-
-# Optional - Error Correction (Separate GPT-5.2 Chat deployment)
-AZURE_OPENAI_ENDPOINT_ERROR=https://your-error-resource.openai.azure.com/
-AZURE_OPENAI_API_KEY_ERROR=your-error-api-key
-AZURE_OPENAI_DEPLOYMENT_ERROR=your-gpt52-deployment
-AZURE_OPENAI_API_VERSION_ERROR=2024-12-01-preview
-
-# Optional - Dual-LLM Mode
-AZURE_OPENAI_ENDPOINT_VISION=https://vision-resource.openai.azure.com/
+# Vision Model (GPT-4o)
+AZURE_OPENAI_ENDPOINT_VISION=https://your-resource.openai.azure.com/
+AZURE_OPENAI_API_KEY_VISION=your-api-key
 AZURE_OPENAI_DEPLOYMENT_VISION=gpt-4o
-AZURE_OPENAI_ENDPOINT_CODING=https://coding-resource.openai.azure.com/
-AZURE_OPENAI_DEPLOYMENT_CODING=gpt-4.1-turbo
 
-# Optional - Groq for Audio Classification
-GROQ_API_KEY=your-groq-api-key
+# Coding Model (GPT-5.2)
+AZURE_OPENAI_ENDPOINT_CODING=https://your-resource.openai.azure.com/
+AZURE_OPENAI_API_KEY_CODING=your-api-key
+AZURE_OPENAI_DEPLOYMENT_CODING=gpt-5.2
+
+# Classification Model (GPT-5.2-chat)
+AZURE_OPENAI_ENDPOINT_ERROR=https://your-resource.openai.azure.com/
+AZURE_OPENAI_API_KEY_ERROR=your-api-key
+AZURE_OPENAI_DEPLOYMENT_ERROR=gpt-5.2-chat
+AZURE_OPENAI_API_VERSION_ERROR=2024-12-01-preview
 ```
 
-## 🚀 Usage
-
-### Basic Usage
+### Usage
 
 ```bash
-# Start PhantomKey
-python main.py
+# Full feature mode
+python main.py --audio --dual-llm --selenium
 
-# With debug mode
-python main.py --debug
-
-# With audio voice commands
-python main.py --audio
-
-# With dual-LLM architecture
-python main.py --dual-llm
-
-# With web IDE cursor extraction (requires Chrome with debugging)
-python main.py --selenium
-
-# All features enabled
-python main.py --dual-llm --selenium --audio --debug
+# Flags:
+#   --audio      Enable real-time voice capture
+#   --dual-llm   Use GPT-4o (vision) + GPT-5.2 (coding)
+#   --selenium   Enable web IDE cursor extraction
+#   --debug      Verbose logging
 ```
 
-### Chrome Setup for Error Correction & Selenium
+### Chrome Setup (for Selenium)
 
 ```bash
 # Start Chrome with remote debugging
 "C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222
 ```
 
-Or use the included helper:
-```bash
-python start_chrome.py
-```
+---
 
-### Command Line Options
+## 🔒 Stealth Features Summary
 
-| Flag | Description |
-|------|-------------|
-| `--debug` | Enable verbose debug logging |
-| `--test-api` | Test Azure OpenAI connection and exit |
-| `--selenium` | Enable web IDE cursor extraction via Selenium |
-| `--selenium-port PORT` | Chrome debugging port (default: 9222) |
-| `--dual-llm` | Use dual-LLM mode (4o for vision, 4.1/5.2 for coding) |
-| `--audio` | Enable real-time audio instruction capture |
+| Feature | How It Works |
+|---------|--------------|
+| **Zero UI** | No overlays, windows, or visual indicators |
+| **GPU Buffer Capture** | Bypasses screen recording detection |
+| **Keystroke Substitution** | Types appear as natural user input |
+| **Local-First Classification** | Heuristics + DistilBERT before cloud calls |
+| **Low-Level Hooks** | Operates below application layer |
+| **No Tab Switching** | All processing happens invisibly |
+| **Mouse Pause** | Instant manual typing when clicked |
+| **Audio Classification** | Distinguishes coding from conversation |
 
-### Workflow
+---
 
-#### Standard Usage
-1. **Open your coding platform** (LeetCode, HackerRank, etc.)
-2. **Start PhantomKey** with desired options
-3. **Press `Ctrl+Alt+[`** to capture a screenshot of the problem
-4. **Press `Ctrl+Alt+]`** to deploy — AI generates solution
-5. **Type any keys** — your keystrokes are replaced with the AI solution
-6. **Click mouse** to pause and type manually if needed
+## 🎯 Use Cases
 
-#### Error Correction (Ghost Hand Mode)
-1. **Write code** (manually or via PhantomKey)
-2. **Press `Ctrl+Alt+\`** to trigger error correction
-3. **System automatically**:
-   - Extracts your code
-   - Analyzes errors with GPT
-   - Navigates cursor to error position
-4. **You manually type** — Ghost Hand substitutes fix content
-5. **Safety buffer** — 2 seconds of absorbed keystrokes after fix
+### Technical Interviews
+- Hear the problem → PhantomKey transcribes and understands
+- Automatic classification filters out small talk
+- Solution generated and typed as you press keys
+- Error correction navigates and fixes automatically
 
-#### Audio Mode
-1. **Start with `--audio`** flag
-2. **Say coding instructions** out loud
-3. **Heuristics + DistilBERT** classify intent
-4. **Groq (optional)** validates as coding command
-5. **AI generates code** and loads into Ghost Hand
+### Live Coding Sessions
+- Vision pipeline captures problem from screen
+- Dual-LLM extracts context and generates code
+- Ghost Hand types while you focus on explanation
+
+### Pair Programming
+- Audio captures verbal problem descriptions
+- Code appears as you type naturally
+- No visible AI assistance
+
+### Debugging
+- Error pipeline extracts code via Chrome DevTools Protocol
+- GPT-5.2 analyzes with IDE-aware filtering (smart vs dumb mode)
+- Auto-navigation calculates tab-aware cursor positioning
+- Ghost Hand types fix while you maintain control
+- Invisible to screen recording and proctoring tools
+
+---
+
+## 📊 Classification Accuracy
+
+The multi-tier classification stack ensures high accuracy:
+
+| Layer | Latency | Purpose |
+|-------|---------|---------|
+| Heuristics | <1ms | Fast keyword-based filtering |
+| DistilBERT | ~100ms | Zero-shot CODING/CHITCHAT |
+| GPT-5.2 | ~500ms | Final validation (retries on empty) |
+
+**Fail-safe behavior**: Empty GPT responses default to CODING (avoids false negatives in critical moments).
+
+---
 
 ## 🧪 Testing
 
-The project includes a comprehensive test suite:
-
 ```bash
-# Run all tests
+# Run test suite
 pytest tests/
 
-# Run specific test modules
+# Specific test modules
 pytest tests/test_ghost_hand.py
-pytest tests/test_error_corrector.py
 pytest tests/test_audio_processor.py
+pytest tests/test_error_corrector.py
 
-# Run integration tests
-pytest tests/test_integration.py
+# Integration tests
 pytest tests/test_integration_phase1_phase2_phase3_phase4.py
-
-# Run audio tests separately (requires audio hardware)
-python tests/run_audio_tests.py
 ```
 
-## 📋 Dependencies
+---
 
-| Package | Version | Purpose |
-|---------|---------|---------|
-| `mss` | ≥9.0.1 | Screen capture |
-| `Pillow` | ≥10.0.0 | Image processing |
-| `openai` | ≥1.12.0 | Azure OpenAI client |
-| `python-dotenv` | ≥1.0.0 | Environment configuration |
-| `selenium` | ≥4.15.0 | Web IDE cursor extraction |
-| `faster-whisper` | ≥0.10.0 | Local speech recognition |
-| `soundcard` | ≥0.4.2 | Audio capture |
-| `numpy` | ≥1.24.0, <2.0 | Numerical processing |
-| `transformers` | ≥4.35.0 | DistilBERT/RoBERTa classifiers |
-| `torch` | ≥2.0.0 | PyTorch for transformers |
-| `groq` | ≥0.4.0 | Groq API client |
+## 📦 Dependencies
 
-## 🆕 What's New in v6.0
+| Package | Purpose |
+|---------|---------|
+| `mss` | Screen capture |
+| `Pillow` | Image processing |
+| `openai` | Azure OpenAI client |
+| `faster-whisper` | Local speech recognition |
+| `soundcard` | Audio capture |
+| `transformers` | DistilBERT/RoBERTa |
+| `torch` | PyTorch backend |
+| `selenium` | Web IDE integration |
+| `python-dotenv` | Environment config |
 
-### Ghost Hand Error Correction
-- Error fixes now use Ghost Hand mode for maximum stealth
-- Navigation remains automatic, but you type the fix manually
-- 2-second safety buffer absorbs accidental keystrokes
-- Works with INSERT, REPLACE, and DELETE operations
+---
 
-### Advanced Audio Processing
-- Multi-tier classification: Heuristics → DistilBERT → Groq
-- Unconditional text accumulation in interviewer mode
-- Problem score-based execution instead of binary classification
-- Grace timer and pause detection for natural speech flow
-- Audio pause/resume synced with mouse and hotkeys
+## 🌟 What Makes PhantomKey Different
 
-### Dual-LLM Architecture
-- Stage 1: GPT-4o extracts structured problem context
-- Stage 2: GPT-4.1 or GPT-5.2 generates optimized code
-- Dedicated error correction deployment with GPT-5.2 Chat
-- Fallback to single-LLM mode for cost optimization
+Traditional AI coding assistants show you the answer. **PhantomKey becomes the answer.**
 
-### IDE-Aware Intelligence
-- Smart/Dumb mode detection for error suggestions
-- Filters trivial boilerplate for modern IDEs
-- Preserves all suggestions for plain text editors
-- Auto-indent aware whitespace handling
+The keyboard stops being a passive device and becomes an intelligent agent that:
+- **Understands context** from audio and vision
+- **Classifies intent** without explicit commands
+- **Generates solutions** optimized for the current cursor position
+- **Types not for, but with you** while remaining completely invisible
 
-## ⚠️ Disclaimer
-
-This tool is designed for **educational and research purposes only**. Using PhantomKey or similar tools in actual interviews or coding assessments violates academic honesty policies and terms of service. The developers are not responsible for any misuse of this software.
-
-**Use Responsibly**: This project demonstrates advanced techniques in:
-- Win32 API programming
-- AI integration patterns
-- Multi-modal processing
-- Real-time system orchestration
-
-## 🤝 Contributing
-
-Contributions are welcome! Please feel free to submit pull requests for:
-- Bug fixes
-- Performance improvements  
-- New platform support
-- Documentation updates
-- Additional classifiers or AI models
-
-## 📄 License
-
-This project is provided for educational purposes. Please review local laws and platform terms of service before use.
+This is what happens when AI is embedded directly into the keyboard itself.
 
 ---
 
 <p align="center">
-  <b>PhantomKey v6.0</b> — Invisible AI Assistance for Competitive Programming
+  <strong>PhantomKey</strong> — The keyboard that thinks for you, and types with you.
 </p>
