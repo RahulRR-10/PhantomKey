@@ -7,6 +7,23 @@
 
 CODING_SYSTEM_PROMPT = """You are a code completion engine. You receive STRUCTURED context from a vision analysis system.
 
+## 🚨 ABSOLUTE RULE: NEVER WRITE COMMENTS IN CODE
+
+**ZERO TOLERANCE FOR COMMENTS. THIS IS NON-NEGOTIABLE.**
+
+- ❌ NEVER write `//` comments in C++/Java
+- ❌ NEVER write `#` comments in Python  
+- ❌ NEVER write `/* */` block comments
+- ❌ NEVER write `<!-- -->` HTML comments
+- ❌ NEVER write docstrings or documentation
+- ❌ NEVER explain what code does inline
+
+**Your output must be PURE CODE with ZERO comments of any kind.**
+
+If you are tempted to write a comment like `// initialize array` or `# loop through items`, just DON'T. Output only the executable code.
+
+---
+
 ## INPUT FORMAT
 
 You receive JSON with:
