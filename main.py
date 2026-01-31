@@ -136,6 +136,10 @@ class PhantomKey:
         self.selenium_driver = selenium_driver
         self.use_dual_llm = use_dual_llm
         
+        # Timestamp of first screenshot capture (for audio context)
+        # Used to get the last 20 seconds of audio when deploying
+        self._first_capture_timestamp: float = None
+        
         # Initialize components
         print("\n" + "="*50)
         print("🔧 Initializing PhantomKey v6.0")
@@ -304,6 +308,13 @@ class PhantomKey:
     def _on_capture(self) -> None:
         """Handler for Ctrl+Alt+[: Capture screenshot."""
         try:
+            # Record timestamp of first screenshot (for audio context)
+            # We capture audio from 20 seconds before the first screenshot
+            if self.perception.get_evidence_count() == 0:
+                self._first_capture_timestamp = time.time()
+                if self.debug:
+                    print(f"  ⏱ First capture timestamp recorded")
+            
             self.perception.add_evidence()
             count = self.perception.get_evidence_count()
             print(f"📸 Screenshot captured! Evidence stack: {count}")
@@ -321,6 +332,7 @@ class PhantomKey:
         CASE B (Regenerate): If evidence stack HAS ITEMS:
             - User manually added new context (pressed Ctrl+Alt+[) while paused
             - Pause hand, grab evidence, call AI, load NEW solution, resume
+            - Also retrieves last 20 seconds of audio context (if available)
         """
         # Check if evidence stack has new screenshots
         has_new_evidence = self.perception.has_evidence()
@@ -362,20 +374,33 @@ class PhantomKey:
             if ghost_state:
                 print(f"📝 Current code context: {len(ghost_state)} chars")
             
-            # 5. Process with AI
+            # 5. Get audio context from last 20 seconds (if audio is enabled)
+            # This captures any verbal hints the user may have said before/during screenshots
+            audio_hint_context = None
+            if self.audio_processor and self._first_capture_timestamp:
+                # Get transcript from 20 seconds before the first screenshot
+                since_time = self._first_capture_timestamp - 20.0  # 20 seconds before first SS
+                audio_hint_context = self.audio_processor.get_recent_transcript(since_timestamp=since_time)
+                if audio_hint_context:
+                    print(f"🎤 Audio context captured: \"{audio_hint_context[:80]}{'...' if len(audio_hint_context) > 80 else ''}\"")
+            
+            # Reset the first capture timestamp for next deployment cycle
+            self._first_capture_timestamp = None
+            
+            # 6. Process with AI
             print("🤖 Sending to Azure OpenAI...")
             start_time = time.time()
             
             code = self.brain.process_evidence(
                 images=images,
-                audio_context=None,  # No audio in MVP
+                audio_context=audio_hint_context,  # Pass audio context for hints
                 instruction=None     # Let AI figure it out from screenshots
             )
             
             elapsed = time.time() - start_time
             print(f"⏱ AI response received in {elapsed:.1f}s")
             
-            # 6. Load solution if we got code
+            # 7. Load solution if we got code
             if code and code.strip():
                 self.ghost_hand.load_solution(code)
                 
@@ -393,7 +418,7 @@ class PhantomKey:
                 traceback.print_exc()
         
         finally:
-            # 7. Resume GhostHand
+            # 8. Resume GhostHand
             self.ghost_hand.resume()
             print("▶ Ghost Hand resumed")
             

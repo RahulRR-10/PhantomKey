@@ -273,7 +273,7 @@ return nums.size();
 """
 
 
-def build_coding_messages(vision_context: dict, instruction: str | None = None, programmatic_context: str | None = None) -> list[dict]:
+def build_coding_messages(vision_context: dict, instruction: str | None = None, programmatic_context: str | None = None, audio_hint: str | None = None) -> list[dict]:
     """
     Build messages array for code generation call to GPT-4.1.
     
@@ -281,6 +281,8 @@ def build_coding_messages(vision_context: dict, instruction: str | None = None, 
         vision_context: JSON output from vision extraction (GPT-4o)
         instruction: Optional user instruction
         programmatic_context: Optional programmatic analysis from Selenium
+        audio_hint: Optional audio transcript hint from last 20 seconds before screenshot.
+                   This is NOT a direct command - just contextual hints that MAY be relevant.
         
     Returns:
         Messages array for Azure OpenAI API
@@ -305,6 +307,20 @@ def build_coding_messages(vision_context: dict, instruction: str | None = None, 
         text_parts.append(instruction)
         text_parts.append("═" * 60)
         text_parts.append("\n📝 Please implement the above request.\n")
+    
+    # Add audio hint if available (contextual hint - use only if relevant)
+    if audio_hint and audio_hint.strip():
+        text_parts.append("─" * 60)
+        text_parts.append("🎤 AUDIO CONTEXT HINT (Last 20 seconds before screenshot)")
+        text_parts.append("─" * 60)
+        text_parts.append(f'"{audio_hint}"')
+        text_parts.append("─" * 60)
+        text_parts.append("⚠️ NOTE: The above is audio captured before the screenshot.")
+        text_parts.append("   ONLY use this hint IF it's clearly relevant to the coding problem.")
+        text_parts.append("   If it mentions specific approaches (e.g., 'use hashmap', 'optimize with DP'),")
+        text_parts.append("   consider incorporating that approach into your solution.")
+        text_parts.append("   If it's unrelated chatter, IGNORE it completely.")
+        text_parts.append("─" * 60 + "\n")
     
     # Add programmatic context if available (highest priority for technical details)
     if programmatic_context:
