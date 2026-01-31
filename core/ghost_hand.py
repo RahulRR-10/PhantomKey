@@ -175,17 +175,39 @@ class VacuumState:
     """
     Vacuum mode: When buffer is empty, absorb (suppress) all keystrokes.
     This prevents user's random typing from appearing while AI is thinking.
+    
+    Auto-release: If buffer is empty for 3 consecutive key presses,
+    automatically disable suppression to prevent hanging.
     """
+    
+    # Number of empty-buffer key presses before auto-releasing suppression
+    EMPTY_BUFFER_THRESHOLD = 3
 
     def __init__(self):
         self.active = True         # Vacuum is active when no solution loaded
+        self._empty_press_count = 0  # Counter for empty buffer key presses
 
     def should_absorb(self, buffer: SolutionBuffer) -> bool:
         """
         Determine if keystroke should be absorbed (suppressed).
         Returns True if buffer is empty (AI thinking state).
+        
+        Auto-releases suppression after EMPTY_BUFFER_THRESHOLD consecutive
+        key presses with an empty buffer to prevent hanging.
         """
-        return buffer.is_empty()
+        if buffer.is_empty():
+            self._empty_press_count += 1
+            
+            # Auto-release: If buffer has been empty for too many key presses,
+            # stop suppressing to prevent the UI from hanging
+            if self._empty_press_count >= self.EMPTY_BUFFER_THRESHOLD:
+                return False  # Don't absorb - let keys through
+            
+            return True  # Still absorbing
+        else:
+            # Buffer has content - reset counter
+            self._empty_press_count = 0
+            return False
 
     def absorb_keystroke(self) -> int:
         """
@@ -193,6 +215,10 @@ class VacuumState:
         The hook callback returns 1 instead of calling CallNextHookEx.
         """
         return 1  # Suppress the keystroke
+    
+    def reset_empty_counter(self) -> None:
+        """Reset the empty buffer press counter."""
+        self._empty_press_count = 0
 
 
 # ============================================================
@@ -361,10 +387,14 @@ class GhostHand:
             return CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
 
         # ============================================================
-        # Vacuum State: Buffer empty → absorb keystroke
+        # Vacuum State: Buffer empty → check if should absorb or pass through
         # ============================================================
-        if self.vacuum.should_absorb(self.buffer):
-            return self.vacuum.absorb_keystroke()  # Returns 1 (suppress)
+        if self.buffer.is_empty():
+            if self.vacuum.should_absorb(self.buffer):
+                return self.vacuum.absorb_keystroke()  # Returns 1 (suppress)
+            else:
+                # Vacuum has released (after 3 empty presses) - let keystroke through
+                return CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
 
         # ============================================================
         # Elastic Substitution: Pop char from buffer and inject
@@ -452,8 +482,13 @@ class GhostHand:
             # Suppress original keystroke by returning 1
             return 1
 
-        # Buffer exhausted during this call - vacuum kicks in
-        return self.vacuum.absorb_keystroke()
+        # Buffer exhausted during this call
+        # Check if vacuum wants to absorb, or if we should let keys through
+        if self.vacuum.should_absorb(self.buffer):
+            return self.vacuum.absorb_keystroke()
+        else:
+            # Vacuum has released (after 3 empty presses) - let keystroke through
+            return CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
 
     def _hook_thread_func(self):
         """
@@ -553,6 +588,8 @@ class GhostHand:
         """Resume substitution."""
         with self.state_lock:
             self.paused = False
+        # Reset the empty buffer counter to give fresh chance for suppression
+        self.vacuum.reset_empty_counter()
 
     def is_paused(self) -> bool:
         """Check if currently paused."""
@@ -711,6 +748,9 @@ class GhostHand:
         # 9. Load ONLY the new untyped suffix into the buffer
         # The user will type this part manually (Elastic Substitution)
         self.buffer.load(new_suffix)
+        
+        # 9.5. Reset vacuum empty counter since we have fresh content
+        self.vacuum.reset_empty_counter()
         
         # 10. Sync the Eraser's internal state to the common prefix
         # This ensures the eraser knows where we are starting from
