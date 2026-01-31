@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 from utils.code_extractor import CodeExtractor, ExtractionResult
 from utils.position_mapper import PositionMapper
+from utils.cursor_extractor import WebIDECursorExtractor
 from ai.error_analyzer import ErrorAnalyzer, ErrorInfo
 from ai.api_client import AIClient
 from utils.input_injector import (
@@ -63,7 +64,8 @@ class ErrorCorrector:
         ai_client: AIClient,
         port: int = 9222,
         countdown: int = 3,
-        ghost_hand: Optional["GhostHand"] = None
+        ghost_hand: Optional["GhostHand"] = None,
+        selenium_driver=None
     ):
         """
         Initialize the Error Corrector.
@@ -73,12 +75,15 @@ class ErrorCorrector:
             port: Chrome remote debugging port (default: 9222)
             countdown: Seconds before code extraction (default: 3)
             ghost_hand: Optional GhostHand instance for ghost-hand style fix injection
+            selenium_driver: Optional Selenium WebDriver for cursor teleportation
         """
         self.ai_client = ai_client
         self.extractor = CodeExtractor(port=port)
         self.analyzer = ErrorAnalyzer(ai_client)
         self.countdown = countdown
         self.ghost_hand = ghost_hand
+        self.selenium_driver = selenium_driver
+        self.cursor_teleporter = WebIDECursorExtractor(selenium_driver) if selenium_driver else None
     
     def run(self) -> CorrectionResult:
         r"""
@@ -110,6 +115,14 @@ class ErrorCorrector:
         
         print(f"  [OK] Extracted {len(extraction.original_code)} chars via {extraction.method_used}")
         print(f"  [OK] Platform: {extraction.platform}")
+        
+        # ========================================
+        # Update cursor teleporter to use extractor's driver
+        # (The extractor's driver is connected to the correct tab)
+        # ========================================
+        if self.extractor.driver:
+            self.cursor_teleporter = WebIDECursorExtractor(self.extractor.driver)
+            print(f"  [OK] Cursor teleporter connected to {extraction.platform} tab")
         
         # ========================================
         # Stage 2: Build position map
@@ -421,7 +434,7 @@ class ErrorCorrector:
                     print(f"    Original: {repr(original_content)}")
                     print(f"    Cleaned: {repr(error.fix_content)}")
             
-            self._navigate_and_fix_with_plan(nav_plan, error, actual_backspace_count)
+            self._navigate_and_fix_with_plan(nav_plan, error, actual_backspace_count, target_line=lookup_line, target_col=lookup_col)
             errors_fixed += 1
             print(f"  ✓ Successfully fixed error {error_idx + 1}/{total_errors_found}")
             
@@ -445,21 +458,15 @@ class ErrorCorrector:
             message=f"Fixed {errors_fixed}/{total_errors_found} error(s)"
         )
     
-    def _navigate_and_fix_with_plan(self, nav_plan: dict, error: ErrorInfo, actual_backspace_count: int = None) -> None:
+    def _navigate_with_keys(self, nav_plan: dict) -> None:
         """
-        Navigate to error position using navigation plan and apply fix.
+        Navigate to position using keyboard keys (fallback method).
         
-        Navigation Strategy:
-        1. Ctrl+Home → go to (1,1) - start of document
-        2. Down Arrow × N → reach target line
-        3. Home key → jump to first non-whitespace character (skip leading spaces)
-        4. Right Arrow × M → reach exact column
-        5. Apply fix based on fix_type (insert/delete/replace)
+        This is the robotic but reliable navigation method using arrow keys.
+        Used when Selenium/teleport is not available.
         
         Args:
             nav_plan: Navigation plan from PositionMapper.get_navigation_plan()
-            error: ErrorInfo object with fix instructions
-            actual_backspace_count: Actual number of backspaces needed (accounts for tabs)
         """
         # Step 1: Go to start of document
         print("  > Step 1: Pressing Ctrl+Home...")
@@ -499,6 +506,58 @@ class ErrorCorrector:
             time.sleep(0.1)
         else:
             print("  > Step 4: (already at target column)")
+
+    def _navigate_and_fix_with_plan(self, nav_plan: dict, error: ErrorInfo, actual_backspace_count: int = None, target_line: int = None, target_col: int = None) -> None:
+        """
+        Navigate to error position using navigation plan and apply fix.
+        
+        Navigation Strategy (with teleport - preferred):
+        1. Use JavaScript injection to teleport cursor directly to position
+        2. Apply fix based on fix_type (insert/delete/replace)
+        
+        Navigation Strategy (fallback - key-based):
+        1. Ctrl+Home → go to (1,1) - start of document
+        2. Down Arrow × N → reach target line
+        3. Home key → jump to first non-whitespace character (skip leading spaces)
+        4. Right Arrow × M → reach exact column
+        5. Apply fix based on fix_type (insert/delete/replace)
+        
+        Args:
+            nav_plan: Navigation plan from PositionMapper.get_navigation_plan()
+            error: ErrorInfo object with fix instructions
+            actual_backspace_count: Actual number of backspaces needed (accounts for tabs)
+            target_line: Target line number for teleport (1-indexed)
+            target_col: Target column number for teleport (1-indexed)
+        """
+        # ============================================================
+        # TELEPORT MODE: Use JavaScript injection for instant cursor positioning
+        # ============================================================
+        # Debug info
+        teleporter_exists = self.cursor_teleporter is not None
+        teleporter_enabled = self.cursor_teleporter.enabled if self.cursor_teleporter else False
+        print(f"  > [DEBUG] Teleporter exists: {teleporter_exists}, enabled: {teleporter_enabled}")
+        print(f"  > [DEBUG] Target position: line={target_line}, col={target_col}")
+        
+        if self.cursor_teleporter and self.cursor_teleporter.enabled and target_line and target_col:
+            print(f"  > 🚀 TELEPORT MODE: Jumping directly to ({target_line}, {target_col})...")
+            
+            teleport_success = self.cursor_teleporter.set_cursor_position(target_line, target_col)
+            
+            if teleport_success:
+                print(f"  > ✓ Cursor teleported successfully!")
+                time.sleep(0.2)  # Brief pause for editor to stabilize
+            else:
+                print(f"  > ⚠ Teleport failed, falling back to key-based navigation...")
+                self._navigate_with_keys(nav_plan)
+        else:
+            # ============================================================
+            # FALLBACK: Key-based navigation (robotic but reliable)
+            # ============================================================
+            if not self.cursor_teleporter or not self.cursor_teleporter.enabled:
+                print("  > ℹ Teleport unavailable (no Selenium driver), using key navigation...")
+            else:
+                print("  > ℹ Using key-based navigation...")
+            self._navigate_with_keys(nav_plan)
         
         time.sleep(0.1)
         

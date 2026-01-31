@@ -179,9 +179,14 @@ class PhantomKey:
             ai_client=error_ai_client,
             port=9222,
             countdown=3,
-            ghost_hand=self.ghost_hand
+            ghost_hand=self.ghost_hand,
+            selenium_driver=self.selenium_driver
         )
         print("  ✓ Error Corrector ready")
+        if self.selenium_driver:
+            print("  ✓ Cursor teleportation enabled (Selenium active)")
+        else:
+            print("  ℹ Cursor teleportation disabled (using key navigation fallback)")
         
         # 7. Audio Processing (optional, enabled with --audio flag)
         self.audio_capture = None
