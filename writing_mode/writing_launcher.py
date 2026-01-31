@@ -2,14 +2,15 @@
 Writing Mode Launcher
 
 Main entry point for Writing Mode.
-Initializes all components and starts the writing assistant.
+Uses a queue-based approach to show Tkinter dialogs from the main thread.
 """
 
 import sys
 import os
 import threading
 import time
-from typing import Optional
+import queue
+from typing import Optional, Callable
 
 # Ensure writing_mode package is importable
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -25,11 +26,8 @@ class WritingModeLauncher:
     """
     Main launcher for Writing Mode.
     
-    Initializes and coordinates all writing mode components:
-    - Screenshot context capture (Ctrl+Alt+[)
-    - Intent tracker
-    - Selection context listener
-    - Style upload dialog
+    Uses a dialog queue to safely show Tkinter dialogs from the main thread
+    while hotkey callbacks run in background threads.
     """
     
     def __init__(self):
@@ -38,11 +36,12 @@ class WritingModeLauncher:
         self._shutdown_event = threading.Event()
         self._threads: list = []
         
-        # Component references (initialized lazily)
-        self._screenshot_context = None
-        self._selection_context = None
+        # Dialog queue - main thread polls this to show dialogs
+        self._dialog_queue = queue.Queue()
+        
+        # Component references
         self._intent_tracker = None
-        self._keyboard_listener = None
+        self._selection_context = None
         
     def _print_banner(self):
         """Print startup banner."""
@@ -108,7 +107,7 @@ class WritingModeLauncher:
     def _on_screenshot_hotkey(self):
         """Handle screenshot capture hotkey."""
         if self.state.dialog_visible:
-            return  # Don't capture while dialog is open
+            return
             
         print("📸 Capturing context...")
         try:
@@ -116,117 +115,138 @@ class WritingModeLauncher:
             context = capture_screenshot_context()
             if context:
                 self.state.screenshot_context = context
-                self._show_toast("Context captured!")
+                print(f"   ✓ Context captured! ({len(context.image_b64)} chars)")
             else:
-                self._show_toast("Failed to capture context")
-        except ImportError:
-            print("   Screenshot context module not available yet")
+                print("   ✗ Failed to capture context")
         except Exception as e:
             print(f"   Error: {e}")
     
     def _on_quit_hotkey(self):
         """Handle quit hotkey."""
         print("\n👋 Shutting down Writing Mode...")
-        self.shutdown()
+        self._shutdown_event.set()
     
-    def _show_toast(self, message: str):
-        """Show a toast notification."""
+    def _queue_tone_dialog(self, intent_text: str):
+        """Queue a tone dialog to be shown on the main thread."""
+        self._dialog_queue.put(("tone", intent_text))
+    
+    def _queue_improve_dialog(self, selected_text: str):
+        """Queue an improve dialog to be shown on the main thread."""
+        self._dialog_queue.put(("improve", selected_text))
+    
+    def _process_dialog_queue(self):
+        """Process any pending dialog requests (called from main thread)."""
         try:
-            from writing_mode.ui.toast import show_toast
-            show_toast(message, duration_ms=self.config.TOAST_DURATION_MS)
-        except ImportError:
-            print(f"   Toast: {message}")
+            dialog_type, data = self._dialog_queue.get_nowait()
+            
+            if dialog_type == "tone":
+                self._show_tone_dialog(data)
+            elif dialog_type == "improve":
+                self._show_improve_dialog(data)
+                
+        except queue.Empty:
+            pass
         except Exception as e:
-            print(f"   [{message}]")
+            print(f"Dialog error: {e}")
     
-    def _on_intent_complete(self, signal):
-        """Handle intent completion - show tone dialog."""
+    def _show_tone_dialog(self, intent_text: str):
+        """Show tone selection dialog (must be called from main thread)."""
         try:
             from writing_mode.ui.tone_dialog import ToneDialog
-            from writing_mode.engine.writer_engine import WriterEngine
             
-            # Show tone dialog
+            self.state.dialog_visible = True
             dialog = ToneDialog(self.state, self.config)
             
-            def on_tone_selected(tone: str, custom_tone):
+            result = dialog.show(intent_text)
+            
+            self.state.dialog_visible = False
+            
+            if result:
+                tone, custom_tone = result
+                print(f"   Selected tone: {tone}")
+                
                 # Generate and insert text
-                try:
-                    engine = WriterEngine(self.state, self.config)
-                    success = engine.generate_and_insert(
-                        intent=signal.intent_text,
-                        tone=tone,
-                        custom_tone=custom_tone
-                    )
-                    if success:
-                        self._show_toast("Text generated!")
-                    else:
-                        self._show_toast("Generation failed")
-                except Exception as e:
-                    print(f"Generation error: {e}")
-                    self._show_toast("Error generating text")
-            
-            dialog.set_on_select(on_tone_selected)
-            
-            # Show dialog in separate thread to not block
-            threading.Thread(
-                target=lambda: dialog.show(signal.intent_text),
-                daemon=True
-            ).start()
-            
+                self._generate_text(intent_text, tone, custom_tone)
+                
         except Exception as e:
-            print(f"Error showing tone dialog: {e}")
+            print(f"Tone dialog error: {e}")
+            self.state.dialog_visible = False
     
-    def _on_full_selection(self, selection):
-        """Handle full AI text selection - show tone dialog for regeneration."""
-        try:
-            from writing_mode.ui.tone_dialog import ToneDialog
-            
-            dialog = ToneDialog(self.state, self.config)
-            threading.Thread(
-                target=lambda: dialog.show("Regenerate this text"),
-                daemon=True
-            ).start()
-        except Exception as e:
-            print(f"Error showing tone dialog: {e}")
-    
-    def _on_partial_selection(self, selection):
-        """Handle partial AI text selection - show improve dialog."""
+    def _show_improve_dialog(self, selected_text: str):
+        """Show improvement dialog (must be called from main thread)."""
         try:
             from writing_mode.ui.improve_dialog import ImproveDialog
-            from writing_mode.engine.writer_engine import WriterEngine
             
+            self.state.dialog_visible = True
             dialog = ImproveDialog(self.state, self.config)
             
-            def on_improve_selected(improvement: str, custom_instruction, selected_text):
-                try:
-                    engine = WriterEngine(self.state, self.config)
-                    success = engine.improve_and_replace(
-                        text=selected_text,
-                        improvement=improvement,
-                        custom_instruction=custom_instruction
-                    )
-                    if success:
-                        self._show_toast("Text improved!")
-                    else:
-                        self._show_toast("Improvement failed")
-                except Exception as e:
-                    print(f"Improvement error: {e}")
-                    self._show_toast("Error improving text")
+            result = dialog.show(selected_text)
             
-            dialog.set_on_select(on_improve_selected)
+            self.state.dialog_visible = False
             
-            threading.Thread(
-                target=lambda: dialog.show(selection.text),
-                daemon=True
-            ).start()
-            
+            if result:
+                improvement, custom = result
+                print(f"   Selected improvement: {improvement}")
+                # Improve text
+                self._improve_text(selected_text, improvement, custom)
+                
         except Exception as e:
-            print(f"Error showing improve dialog: {e}")
+            print(f"Improve dialog error: {e}")
+            self.state.dialog_visible = False
+    
+    def _generate_text(self, intent: str, tone: str, custom_tone: Optional[str] = None):
+        """Generate and insert AI text."""
+        try:
+            from writing_mode.engine.writer_engine import WriterEngine
+            
+            print(f"   🤖 Generating text with tone: {tone}...")
+            engine = WriterEngine(self.state, self.config)
+            success = engine.generate_and_insert(
+                intent=intent,
+                tone=tone,
+                custom_tone=custom_tone
+            )
+            
+            if success:
+                print("   ✓ Text generated and inserted!")
+            else:
+                print("   ✗ Generation failed")
+                
+        except Exception as e:
+            print(f"   Generation error: {e}")
+    
+    def _improve_text(self, text: str, improvement: str, custom: Optional[str] = None):
+        """Improve and replace selected text."""
+        try:
+            from writing_mode.engine.writer_engine import WriterEngine
+            
+            print(f"   🤖 Improving text: {improvement}...")
+            engine = WriterEngine(self.state, self.config)
+            success = engine.improve_and_replace(
+                text=text,
+                improvement=improvement,
+                custom_instruction=custom
+            )
+            
+            if success:
+                print("   ✓ Text improved!")
+            else:
+                print("   ✗ Improvement failed")
+                
+        except Exception as e:
+            print(f"   Improvement error: {e}")
+    
+    def _on_intent_complete(self, signal):
+        """Handle intent completion from tracker thread."""
+        print(f"\n🎯 Intent detected: '{signal.intent_text}'")
+        # Queue dialog to be shown on main thread
+        self._queue_tone_dialog(signal.intent_text)
     
     def _start_intent_tracker(self):
         """Start the intent tracking background thread."""
         try:
             from writing_mode.engine.intent_tracker import IntentTracker
+            
             self._intent_tracker = IntentTracker(
                 self.state, 
                 self.config,
@@ -244,8 +264,8 @@ class WritingModeLauncher:
             self._threads.append(thread)
             print("✓ Intent tracker started")
             
-        except ImportError:
-            print("ℹ️  Intent tracker not available yet")
+        except ImportError as e:
+            print(f"ℹ️  Intent tracker not available: {e}")
         except Exception as e:
             print(f"⚠️  Error starting intent tracker: {e}")
     
@@ -254,10 +274,6 @@ class WritingModeLauncher:
         try:
             from writing_mode.context.selection_context import SelectionContextListener
             self._selection_context = SelectionContextListener(self.state)
-            
-            # Wire up callbacks
-            self._selection_context.set_full_selection_callback(self._on_full_selection)
-            self._selection_context.set_partial_selection_callback(self._on_partial_selection)
             
             def run_listener():
                 self._selection_context.start()
@@ -276,7 +292,7 @@ class WritingModeLauncher:
             print(f"⚠️  Error starting selection listener: {e}")
     
     def start(self):
-        """Start Writing Mode."""
+        """Start Writing Mode (non-blocking)."""
         self._print_banner()
         
         # Validate configuration
@@ -298,18 +314,21 @@ class WritingModeLauncher:
         
         print()
         print("✅ Writing Mode is ready!")
-        print("   Start typing in any text field...")
+        print("   Type your intent and press Enter to see the tone dialog.")
         print("   Press Ctrl+Alt+Q to quit.")
         print()
     
     def run(self):
-        """Start Writing Mode and block until shutdown."""
+        """Start Writing Mode and block until shutdown (main loop)."""
         self.start()
         
         try:
-            # Keep running until shutdown
+            # Main loop - polls dialog queue and processes requests
             while not self._shutdown_event.is_set():
-                time.sleep(0.5)
+                # Process any pending dialogs (runs on main thread)
+                self._process_dialog_queue()
+                time.sleep(0.1)
+                
         except KeyboardInterrupt:
             print("\n\n⚠️  Interrupted by user")
         finally:

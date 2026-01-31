@@ -73,14 +73,14 @@ class WriterEngine:
         return self._client
     
     def _call_api(self, system_prompt: str, user_prompt: str, 
-                  max_tokens: int = 500) -> GenerationResult:
+                  max_completion_tokens: int = 500) -> GenerationResult:
         """
         Call Azure OpenAI API.
         
         Args:
             system_prompt: System message
             user_prompt: User message
-            max_tokens: Maximum tokens to generate
+            max_completion_tokens: Maximum tokens to generate (GPT-5.2 parameter)
             
         Returns:
             GenerationResult with generated text or error
@@ -96,8 +96,8 @@ class WriterEngine:
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
                 ],
-                max_tokens=max_tokens,
-                temperature=0.7,
+                max_completion_tokens=max_completion_tokens,  # GPT-5.2 uses this instead of max_tokens
+                # Note: temperature not supported by GPT-5.2, uses default of 1
             )
             
             text = response.choices[0].message.content.strip()
@@ -173,7 +173,7 @@ class WriterEngine:
             GenerationResult with improved text
         """
         system, user = build_improve_prompt(text, improvement, custom_instruction)
-        result = self._call_api(system, user, max_tokens=len(text) + 100)
+        result = self._call_api(system, user, max_completion_tokens=len(text) + 100)
         
         self._last_generation = result
         return result

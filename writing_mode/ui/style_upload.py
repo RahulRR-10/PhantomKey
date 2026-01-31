@@ -79,22 +79,36 @@ class StyleUploadDialog:
         for file_path in files:
             if file_path not in self.uploaded_files:
                 self.uploaded_files.append(file_path)
-                self._update_file_list()
+        
+        # Update list after adding all files
+        if files:
+            self._update_file_list()
     
     def _remove_selected(self):
         """Remove selected file from list."""
+        if not self.uploaded_files:
+            return  # Nothing to remove (placeholder only)
+        
         selection = self._file_listbox.curselection()
         if selection:
             index = selection[0]
-            self.uploaded_files.pop(index)
-            self._update_file_list()
+            if index < len(self.uploaded_files):
+                self.uploaded_files.pop(index)
+                self._update_file_list()
     
     def _update_file_list(self):
         """Update the file listbox."""
         self._file_listbox.delete(0, tk.END)
-        for file_path in self.uploaded_files:
-            filename = os.path.basename(file_path)
-            self._file_listbox.insert(tk.END, filename)
+        
+        if not self.uploaded_files:
+            # Show placeholder
+            self._file_listbox.insert(tk.END, "No files added yet...")
+            self._file_listbox.itemconfig(0, fg="#666666")
+        else:
+            # Show actual files
+            for file_path in self.uploaded_files:
+                filename = os.path.basename(file_path)
+                self._file_listbox.insert(tk.END, filename)
     
     def _skip(self):
         """Skip style upload."""
@@ -185,7 +199,7 @@ class StyleUploadDialog:
         self.root.resizable(False, False)
         
         self._setup_styles(self.root)
-        self._center_window(self.root, 450, 400)
+        self._center_window(self.root, 450, 480)  # Increased height for buttons
         
         # Header
         header_frame = tk.Frame(self.root, bg=self.bg_color)
@@ -235,10 +249,8 @@ class StyleUploadDialog:
         self._file_listbox.pack(fill="both", expand=True, padx=2, pady=2)
         scrollbar.config(command=self._file_listbox.yview)
         
-        # Placeholder text
-        if not self.uploaded_files:
-            self._file_listbox.insert(tk.END, "No files added yet...")
-            self._file_listbox.itemconfig(0, fg="#666666")
+        # Show placeholder text initially
+        self._update_file_list()
         
         # File buttons
         file_btn_frame = tk.Frame(list_frame, bg=self.bg_color)

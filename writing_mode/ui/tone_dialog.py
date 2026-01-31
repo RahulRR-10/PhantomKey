@@ -234,7 +234,7 @@ class ToneDialog:
             self.root.destroy()
             self.root = None
     
-    def show(self, intent_text: str = "") -> Optional[str]:
+    def show(self, intent_text: str = "") -> Optional[tuple]:
         """
         Show the tone selection dialog.
         
@@ -242,7 +242,7 @@ class ToneDialog:
             intent_text: The detected intent to display
             
         Returns:
-            Selected tone or None if cancelled
+            Tuple of (selected_tone, custom_tone) or None if cancelled
         """
         with self._lock:
             if self.root:
@@ -252,13 +252,13 @@ class ToneDialog:
             self.selected_tone = None
             self.custom_tone = None
         
-        # Create toplevel window
-        self.root = tk.Toplevel()
+        # Create root window
+        self.root = tk.Tk()
         self.root.title("Select Tone")
         self.root.resizable(False, False)
         self.root.attributes("-topmost", True)
         
-        # Remove title bar on Windows
+        # Remove title bar on Windows for sleeker look
         try:
             self.root.overrideredirect(True)
         except:
@@ -338,7 +338,10 @@ class ToneDialog:
         # Run
         self.root.mainloop()
         
-        return self.selected_tone
+        # Return tuple of (tone, custom)
+        if self.selected_tone:
+            return (self.selected_tone, self.custom_tone)
+        return None
 
 
 def show_tone_dialog(state, config, intent_text: str = "", 
