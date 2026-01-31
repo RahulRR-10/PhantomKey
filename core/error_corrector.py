@@ -164,7 +164,7 @@ class ErrorCorrector:
         # ========================================
         # Stage 3: Analyze errors with GPT-4.1
         # ========================================
-        print("\n[3/5] Analyzing code with GPT-4.1...")
+        print("\n[3/5] Analyzing code with GPT-5.2...")
         language = self._detect_language(clean_code, extraction.platform)
         print(f"  [OK] Detected language: {language}")
         
@@ -378,9 +378,9 @@ class ErrorCorrector:
             # Adjust right_presses for INSERT operations based on content type
             if error.fix_type == "insert":
                 if error.fix_content.startswith('\n'):
-                    # For content starting with '\n': right = target - leading_spaces - 1
+                    # For content starting with '\n': right = target - leading_spaces
                     leading_spaces = nav_plan['first_non_ws_col'] - 1
-                    nav_plan['right_presses'] = lookup_col - leading_spaces - 1
+                    nav_plan['right_presses'] = lookup_col - leading_spaces
                     nav_plan['total_keystrokes'] = nav_plan['down_presses'] + (1 if nav_plan['use_home'] else 0) + nav_plan['right_presses']
                 elif error.fix_content.endswith('\n'):
                     # For content ending with '\n', check if target is at first non-ws position
@@ -571,19 +571,36 @@ class ErrorCorrector:
         # ============================================================
         # Ghost Hand Mode: Load content into buffer for user to type
         # ============================================================
-        if self.ghost_hand and error.fix_type in ["insert", "replace"]:
+        if self.ghost_hand and error.fix_type in ["insert", "replace", "delete"]:
             if error.fix_type == "replace":
-                # For replace: first delete the old content automatically
+                # For replace: include backspaces in ghost hand buffer
                 backspace_count = actual_backspace_count if actual_backspace_count is not None else error.delete_count
                 print(f"    Fix type: REPLACE (Ghost Hand Mode)")
-                print(f"    Deleting: {backspace_count} char(s) (automatic)")
-                send_backspace(backspace_count)
-                time.sleep(0.1)
+                print(f"    Will delete: {backspace_count} char(s) via ghost hand")
+                # Prepend backspace characters to fix content for ghost hand
+                backspace_prefix = '\b' * backspace_count  # \b = backspace character
+                fix_content = backspace_prefix + error.fix_content
+            elif error.fix_type == "delete":
+                # For delete: only backspaces, no content to add
+                backspace_count = actual_backspace_count if actual_backspace_count is not None else error.delete_count
+                print(f"    Fix type: DELETE (Ghost Hand Mode)")
+                print(f"    Will delete: {backspace_count} char(s) via ghost hand")
+                fix_content = '\b' * backspace_count  # Only backspaces
             else:
                 print(f"    Fix type: INSERT (Ghost Hand Mode)")
+                fix_content = error.fix_content
+                
+                # Trim leading spaces after initial \n (auto-indent will handle it)
+                if fix_content.startswith('\n'):
+                    # Find first non-space character after \n
+                    rest = fix_content[1:]  # Skip the \n
+                    trimmed_rest = rest.lstrip(' \t')
+                    if trimmed_rest != rest:
+                        spaces_trimmed = len(rest) - len(trimmed_rest)
+                        print(f"    Trimming {spaces_trimmed} leading spaces after \\n (auto-indent)")
+                        fix_content = '\n' + trimmed_rest
             
-            # Load fix content into ghost hand buffer
-            fix_content = error.fix_content
+            # Load fix content into ghost hand buffer (includes backspaces if replace)
             print(f"    Content to type: {repr(fix_content)}")
             print(f"    Loading {len(fix_content)} chars into ghost hand buffer...")
             

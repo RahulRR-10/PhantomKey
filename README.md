@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <strong>The keyboard that thinks.</strong>
+  <strong>You type the motion. It types the solution.</strong>
 </p>
 
 ---
@@ -550,5 +550,5 @@ This is what happens when AI is embedded directly into the keyboard itself.
 ---
 
 <p align="center">
-  <strong>PhantomKey: The keyboard that thinks.</strong> — 
+  <strong>PhantomKey: You type the motion. It types the solution.</strong> — 
 </p>
