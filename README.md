@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <strong>The keyboard that thinks and types with you.</strong>
+  <strong>The keyboard that thinks.</strong>
 </p>
 
 ---
@@ -74,7 +74,7 @@ PhantomKey is designed to be **invisible**. Every architectural decision priorit
                     │              WIN32 LOW-LEVEL KEYBOARD HOOK                  │
                     │         (Intercepts BEFORE reaching application)            │
                     │                                                             │
-                    │   [Your Key] ──► [Substituted Character] ──► [Application] │
+                    │   [Your Key] ──► [Substituted Character] ──► [Application]  │
                     └─────────────────────────────────────────────────────────────┘
                                               │
               ┌───────────────────────────────┼───────────────────────────────┐
@@ -225,10 +225,10 @@ Speaker Audio ──► Loopback Capture ──► Energy Gate ──► Rolling
                                                             │
                                               ┌─────────────┴─────────────┐
                                               │                           │
-                                        CHITCHAT                      CODING
-                                        (Ignore)                    (Execute)
-                                                                        │
-                                                                        ▼
+                                        CHITCHAT                        CODING
+                                        (Ignore)                       (Execute)
+                                                                           │
+                                                                           ▼
                                                           ┌─────────────────────────┐
                                                           │   DIRECT TO STAGE 2     │
                                                           │   (Skip vision, use     │
@@ -550,5 +550,5 @@ This is what happens when AI is embedded directly into the keyboard itself.
 ---
 
 <p align="center">
-  <strong>PhantomKey</strong> — The keyboard that thinks for you, and types with you.
+  <strong>PhantomKey: The keyboard that thinks.</strong> — 
 </p>
