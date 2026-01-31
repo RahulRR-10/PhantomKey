@@ -445,9 +445,9 @@ class ErrorCorrector:
             
             # Add a small delay between fixing errors
             if error_idx < total_errors_found - 1:
-                print(f"\n  ⏸️  Pausing before next error (1.5 seconds)...")
+                print(f"\n  ⏸️  Pausing before next error (0.5 seconds)...")
                 print(f"  (Allowing editor to update before re-extraction)")
-                time.sleep(1.5)
+                time.sleep(0.5)
         
         # Final summary
         print(f"\n{'='*60}")
@@ -551,7 +551,7 @@ class ErrorCorrector:
             
             if teleport_success:
                 print(f"  > ✓ Cursor teleported successfully!")
-                time.sleep(0.2)  # Brief pause for editor to stabilize
+                time.sleep(0.1)  # Brief pause for editor to stabilize
             else:
                 print(f"  > ⚠ Teleport failed, falling back to key-based navigation...")
                 self._navigate_with_keys(nav_plan)
@@ -568,8 +568,8 @@ class ErrorCorrector:
         time.sleep(0.1)
         
         # Ensure window focus with a small click or pause
-        print("\\n  ⏸️  Pausing for window focus (1 second)...")
-        time.sleep(1.0)
+        print("\\n  ⏸️  Pausing for window focus (0.3 seconds)...")
+        time.sleep(0.3)
         
         # Step 5: Apply fix based on type
         print(f"\\n  🔧 Applying Fix:")
@@ -653,8 +653,8 @@ class ErrorCorrector:
             # ============================================================
             # Ghost hand is still active with empty buffer = vacuum mode absorbs all keys
             # Wait briefly to absorb any accidental keypresses
-            print(f"    🛡️  Absorbing any extra keystrokes (2 sec safety buffer)...")
-            time.sleep(2.0)  # 2 seconds in vacuum mode to absorb accidental keys
+            print(f"    🛡️  Absorbing any extra keystrokes (1 sec safety buffer)...")
+            time.sleep(1.0)  # 1 second in vacuum mode to absorb accidental keys
             print(f"    ✓ Safety buffer complete!")
             
             # Only pause ghost hand after the LAST error is done
