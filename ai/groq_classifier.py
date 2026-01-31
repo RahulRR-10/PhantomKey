@@ -57,62 +57,87 @@ class GroqClassifier:
         if not self._ensure_client():
             return ("CHITCHAT", 0.90)  # Fail safe - block if Azure OpenAI unavailable
         
-        try:
-            # Print full text being sent to GPT for debugging
-            print(f"\n{'='*60}", flush=True)
-            print(f"[Classifier] 📤 SENDING TO GPT-5.2-CHAT ({len(text.split())} tokens):", flush=True)
-            print(f"{'='*60}", flush=True)
-            print(f"{text}", flush=True)
-            print(f"{'='*60}\n", flush=True)
-            
-            prompt = f"""You are a binary classifier. 
-
-Read this text and respond with ONLY ONE WORD:
-
-- Reply "CODING" if this text describes a coding problem, algorithm, programming task, or technical interview question
-- Reply "CHITCHAT" if this is conversation, greetings, or non-coding discussion
-
-TEXT:
-{text}
-
-YOUR RESPONSE (one word only):"""
-
-            response = self.client.chat.completions.create(
-                model=self.deployment,
-                messages=[
-                    {"role": "user", "content": prompt}
-                ],
-                max_completion_tokens=100
-            )
-            
-            if not response.choices:
-                print(f"[Classifier] ❌ No choices in response!", flush=True)
-                return ("CHITCHAT", 0.90)
-            
-            message = response.choices[0].message
-            
-            # Check if content is None or empty
-            if message.content is None:
-                print(f"[Classifier] ❌ Content is None! Check if model uses different response format.", flush=True)
-                # Try to get from other fields
-                if hasattr(message, 'refusal') and message.refusal:
-                    print(f"[Classifier] ❌ Model refused: {message.refusal}", flush=True)
-                return ("CHITCHAT", 0.90)
-            
-            result = message.content.strip().upper()
-            
-            if "CODING" in result:
-                return ("CODING", 0.90)
-            elif "CHITCHAT" in result or "CHAT" in result:
-                return ("CHITCHAT", 0.90)
-            else:
-                # This should never happen with our strict prompt
-                print(f"[Classifier] ⚠️ Unexpected response: '{result}' - defaulting to CHITCHAT")
-                return ("CHITCHAT", 0.90)
+        # Retry logic for intermittent empty responses
+        max_retries = 2
+        
+        for attempt in range(max_retries + 1):
+            try:
+                # Print full text being sent to GPT for debugging (only on first attempt)
+                if attempt == 0:
+                    print(f"\n{'='*60}", flush=True)
+                    print(f"[Classifier] 📤 SENDING TO GPT-5.2-CHAT ({len(text.split())} tokens):", flush=True)
+                    print(f"{'='*60}", flush=True)
+                    print(f"{text}", flush=True)
+                    print(f"{'='*60}\n", flush=True)
                 
-        except Exception as e:
-            print(f"[Classifier] Error: {e}")
-            return ("CHITCHAT", 0.90)  # Fail safe on error
+                # Simplified prompt - very direct to avoid ambiguity
+                prompt = f"""Classify this text. Reply with exactly one word: CODING or CHITCHAT
+
+CODING = programming problem, algorithm, code task, technical question
+CHITCHAT = conversation, greetings, non-coding talk
+
+Text: {text}
+
+Classification:"""
+
+                response = self.client.chat.completions.create(
+                    model=self.deployment,
+                    messages=[
+                        {"role": "system", "content": "You are a classifier. Always respond with exactly one word: CODING or CHITCHAT. Never respond with anything else."},
+                        {"role": "user", "content": prompt}
+                    ],
+                    max_completion_tokens=150,  # Increased for reasoning overhead
+                    timeout=10.0  # Add explicit timeout
+                )
+                
+                if not response.choices:
+                    print(f"[Classifier] ❌ No choices in response! (attempt {attempt + 1})", flush=True)
+                    if attempt < max_retries:
+                        continue  # Retry
+                    return ("CHITCHAT", 0.90)
+                
+                message = response.choices[0].message
+                
+                # Check if content is None or empty
+                if message.content is None or message.content.strip() == "":
+                    print(f"[Classifier] ⚠️ Empty response (attempt {attempt + 1}/{max_retries + 1})", flush=True)
+                    
+                    # Check for refusal
+                    if hasattr(message, 'refusal') and message.refusal:
+                        print(f"[Classifier] ❌ Model refused: {message.refusal}", flush=True)
+                        return ("CODING", 0.90)  # Default to CODING on empty
+                    
+                    # Check finish reason - might indicate content filter
+                    finish_reason = response.choices[0].finish_reason
+                    if finish_reason == "content_filter":
+                        print(f"[Classifier] ⚠️ Content filtered by Azure", flush=True)
+                        return ("CODING", 0.90)  # Default to CODING on empty
+                    
+                    if attempt < max_retries:
+                        continue  # Retry on empty
+                    return ("CODING", 0.90)  # Default to CODING on empty
+                
+                result = message.content.strip().upper()
+                
+                # More flexible matching
+                if "CODING" in result:
+                    return ("CODING", 0.90)
+                elif "CHITCHAT" in result or "CHAT" in result or "CHIT" in result:
+                    return ("CHITCHAT", 0.90)
+                else:
+                    # Unexpected response - retry if possible
+                    print(f"[Classifier] ⚠️ Unexpected response: '{result}' (attempt {attempt + 1})")
+                    if attempt < max_retries:
+                        continue  # Retry
+                    return ("CHITCHAT", 0.90)
+                    
+            except Exception as e:
+                print(f"[Classifier] Error (attempt {attempt + 1}): {e}")
+                if attempt < max_retries:
+                    continue  # Retry on error
+                return ("CHITCHAT", 0.90)  # Fail safe on error
+        
+        return ("CHITCHAT", 0.90)  # Should never reach here
 
 
 # Singleton instance
