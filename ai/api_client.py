@@ -344,16 +344,16 @@ class AIClient:
 
 class AIClientDual:
     """
-    Dual-LLM client: GPT-4o for vision extraction, GPT-4.1 for code generation.
+    Dual-LLM client: GPT-4o for vision extraction, GPT-5.2 Chat for code generation.
     
     This enables a two-stage pipeline:
     1. Stage 1 (4o): Analyze screenshots → Extract structured JSON
-    2. Stage 2 (4.1): JSON context → Generate code
+    2. Stage 2 (5.2): JSON context → Generate code
     
     Benefits:
     - Cost optimization (4o is cheaper for vision)
-    - Better code quality (4.1 focuses on coding without image distraction)
-    - Reduced context (4.1 gets clean JSON instead of massive image tokens)
+    - Better code quality (5.2 focuses on coding without image distraction)
+    - Reduced context (5.2 gets clean JSON instead of massive image tokens)
     """
     
     def __init__(
@@ -374,9 +374,9 @@ class AIClientDual:
             vision_endpoint: Azure endpoint for vision model (GPT-4o)
             vision_api_key: API key for vision resource
             vision_deployment: Deployment name for GPT-4o
-            coding_endpoint: Azure endpoint for coding model (GPT-4.1)
+            coding_endpoint: Azure endpoint for coding model (GPT-5.2 Chat)
             coding_api_key: API key for coding resource
-            coding_deployment: Deployment name for GPT-4.1
+            coding_deployment: Deployment name for GPT-5.2 Chat
             api_version: API version
             timeout: Request timeout in seconds
         """
@@ -391,7 +391,8 @@ class AIClientDual:
         # Coding model configuration
         self.coding_endpoint = coding_endpoint or os.getenv("AZURE_OPENAI_ENDPOINT_CODING", config["endpoint"])
         self.coding_api_key = coding_api_key or os.getenv("AZURE_OPENAI_API_KEY_CODING", config["api_key"])
-        self.coding_deployment = coding_deployment or os.getenv("AZURE_OPENAI_DEPLOYMENT_CODING", "gpt-4.1")
+        self.coding_deployment = coding_deployment or os.getenv("AZURE_OPENAI_DEPLOYMENT_CODING", "gpt-5.2-chat")
+        self.coding_api_version = os.getenv("AZURE_OPENAI_API_VERSION_CODING", "2024-12-01-preview")
         
         # Shared settings
         self.api_version = api_version or config["api_version"]
@@ -418,10 +419,10 @@ class AIClientDual:
             http_client=http_client
         )
         
-        # Coding client (GPT-4.1)
+        # Coding client (GPT-5.2 Chat)
         self.coding_client = AzureOpenAI(
             api_key=self.coding_api_key,
-            api_version=self.api_version,
+            api_version=self.coding_api_version,
             azure_endpoint=self.coding_endpoint,
             http_client=http_client
         )
@@ -501,7 +502,7 @@ class AIClientDual:
     
     def generate_code(self, messages: list[dict], sanitize: bool = True) -> str:
         """
-        Stage 2: Generate code from structured context using GPT-4.1.
+        Stage 2: Generate code from structured context using GPT-5.2 Chat.
         
         Args:
             messages: Messages array with coding prompt + JSON context
@@ -516,8 +517,7 @@ class AIClientDual:
             response = self.coding_client.chat.completions.create(
                 model=self.coding_deployment,
                 messages=messages,
-                temperature=0.1,
-                max_tokens=4096
+                max_completion_tokens=4096
             )
             
             code = response.choices[0].message.content or ""
