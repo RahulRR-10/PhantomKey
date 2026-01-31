@@ -93,7 +93,7 @@ class PhantomKey:
         Args:
             debug: Enable debug mode (verbose logging)
             selenium_driver: Optional Selenium WebDriver for web IDE cursor extraction
-            use_dual_llm: If True, use dual-LLM architecture (4o vision + 4.1 coding)
+            use_dual_llm: If True, use dual-LLM architecture (4o vision + 5.2-chat coding)
             audio: Enable real-time audio instruction capture
         """
         self.debug = debug
@@ -139,7 +139,7 @@ class PhantomKey:
             debug=self.debug
         )
         if self.use_dual_llm:
-            print("  ✓ Context Brain ready (DUAL-LLM mode: 4o + 4.1)")
+            print("  ✓ Context Brain ready (DUAL-LLM mode: 4o + 5.2-chat)")
         else:
             print("  ✓ Context Brain ready (Single-LLM mode)")
         
@@ -549,7 +549,7 @@ def main():
     parser.add_argument(
         '--dual-llm',
         action='store_true',
-        help='Use dual LLM setup (4o for vision, 4.1 for coding)'
+        help='Use dual LLM setup (4o for vision, 5.2-chat for coding)'
     )
     parser.add_argument(
         '--audio',
