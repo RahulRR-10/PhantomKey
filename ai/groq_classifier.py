@@ -73,8 +73,22 @@ class GroqClassifier:
                 # Simplified prompt - very direct to avoid ambiguity
                 prompt = f"""Classify this text. Reply with exactly one word: CODING or CHITCHAT
 
-CODING = programming problem, algorithm, code task, technical question
-CHITCHAT = conversation, greetings, non-coding talk
+CODING = A request that can be answered with ONLY executable code (no explanations needed).
+Examples of CODING:
+- "reverse a string"
+- "write a function to find duplicates in array"
+- "implement binary search"
+- "solve this leetcode problem"
+- "give me the code for merge sort"
+
+CHITCHAT = EVERYTHING ELSE, including:
+- Conceptual questions: "explain how quicksort works", "what is Big O notation"
+- Approach questions: "tell me your approach", "how would you solve this", "walk me through the logic"
+- Best practices: "what are good variable naming conventions", "how to write clean code"
+- Comparisons: "when to use BFS vs DFS", "difference between stack and queue"
+- General conversation: greetings, filler words, non-technical talk
+
+KEY RULE: If the answer requires explanation, discussion, or cannot be purely code → CHITCHAT
 
 Text: {text}
 
@@ -83,7 +97,7 @@ Classification:"""
                 response = self.client.chat.completions.create(
                     model=self.deployment,
                     messages=[
-                        {"role": "system", "content": "You are a classifier. Always respond with exactly one word: CODING or CHITCHAT. Never respond with anything else."},
+                        {"role": "system", "content": "You are a classifier. Classify if text can be answered with ONLY executable code (CODING) or requires explanation/discussion (CHITCHAT). Respond with exactly one word: CODING or CHITCHAT."},
                         {"role": "user", "content": prompt}
                     ],
                     max_completion_tokens=150,  # Increased for reasoning overhead
