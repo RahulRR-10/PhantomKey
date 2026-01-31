@@ -6,6 +6,7 @@
 # ============================================================
 
 import time
+import winsound
 from typing import Optional, List, TYPE_CHECKING
 from dataclasses import dataclass
 
@@ -65,7 +66,8 @@ class ErrorCorrector:
         port: int = 9222,
         countdown: int = 3,
         ghost_hand: Optional["GhostHand"] = None,
-        selenium_driver=None
+        selenium_driver=None,
+        debug: bool = False
     ):
         """
         Initialize the Error Corrector.
@@ -76,6 +78,7 @@ class ErrorCorrector:
             countdown: Seconds before code extraction (default: 3)
             ghost_hand: Optional GhostHand instance for ghost-hand style fix injection
             selenium_driver: Optional Selenium WebDriver for cursor teleportation
+            debug: Enable debug mode with beeps
         """
         self.ai_client = ai_client
         self.extractor = CodeExtractor(port=port)
@@ -84,6 +87,7 @@ class ErrorCorrector:
         self.ghost_hand = ghost_hand
         self.selenium_driver = selenium_driver
         self.cursor_teleporter = WebIDECursorExtractor(selenium_driver) if selenium_driver else None
+        self.debug = debug
     
     def run(self) -> CorrectionResult:
         r"""
@@ -198,6 +202,7 @@ class ErrorCorrector:
         
         for error_idx in range(total_errors_found):
             error = remaining_errors[error_idx]
+            is_last_error = (error_idx == total_errors_found - 1)
             
             print(f"\n{'='*60}")
             print(f"[4/5] Processing Error {error_idx + 1}/{total_errors_found}")
@@ -434,7 +439,7 @@ class ErrorCorrector:
                     print(f"    Original: {repr(original_content)}")
                     print(f"    Cleaned: {repr(error.fix_content)}")
             
-            self._navigate_and_fix_with_plan(nav_plan, error, actual_backspace_count, target_line=lookup_line, target_col=lookup_col)
+            self._navigate_and_fix_with_plan(nav_plan, error, actual_backspace_count, target_line=lookup_line, target_col=lookup_col, is_last_error=is_last_error)
             errors_fixed += 1
             print(f"  ✓ Successfully fixed error {error_idx + 1}/{total_errors_found}")
             
@@ -507,7 +512,7 @@ class ErrorCorrector:
         else:
             print("  > Step 4: (already at target column)")
 
-    def _navigate_and_fix_with_plan(self, nav_plan: dict, error: ErrorInfo, actual_backspace_count: int = None, target_line: int = None, target_col: int = None) -> None:
+    def _navigate_and_fix_with_plan(self, nav_plan: dict, error: ErrorInfo, actual_backspace_count: int = None, target_line: int = None, target_col: int = None, is_last_error: bool = False) -> None:
         """
         Navigate to error position using navigation plan and apply fix.
         
@@ -528,6 +533,7 @@ class ErrorCorrector:
             actual_backspace_count: Actual number of backspaces needed (accounts for tabs)
             target_line: Target line number for teleport (1-indexed)
             target_col: Target column number for teleport (1-indexed)
+            is_last_error: Whether this is the last error being fixed
         """
         # ============================================================
         # TELEPORT MODE: Use JavaScript injection for instant cursor positioning
@@ -610,6 +616,13 @@ class ErrorCorrector:
             if was_paused:
                 self.ghost_hand.resume()
             
+            # Beep when LAST error's ghost hand is loaded (in debug mode)
+            if is_last_error and hasattr(self, 'debug') and self.debug:
+                try:
+                    winsound.Beep(1000, 300)  # High success beep when ready
+                except:
+                    pass
+            
             print(f"    👻 Ghost Hand active - start typing to inject fix!")
             print(f"    (Press any keys to substitute with fix content)")
             
@@ -639,13 +652,15 @@ class ErrorCorrector:
             # Safety Buffer: Keep vacuum mode active to absorb accidental keys
             # ============================================================
             # Ghost hand is still active with empty buffer = vacuum mode absorbs all keys
-            # Wait briefly to absorb any accidental keypresses before pausing
+            # Wait briefly to absorb any accidental keypresses
             print(f"    🛡️  Absorbing any extra keystrokes (2 sec safety buffer)...")
             time.sleep(2.0)  # 2 seconds in vacuum mode to absorb accidental keys
             print(f"    ✓ Safety buffer complete!")
             
-            # Pause ghost hand after fix is done
-            self.ghost_hand.pause()
+            # Only pause ghost hand after the LAST error is done
+            # Keep it in vacuum mode between errors to absorb accidental keystrokes
+            if is_last_error:
+                self.ghost_hand.pause()
         
         # ============================================================
         # Direct Injection Mode: Automatic keystroke injection (no ghost hand)

@@ -214,7 +214,8 @@ class PhantomKey:
             port=9222,
             countdown=3,
             ghost_hand=self.ghost_hand,
-            selenium_driver=self.selenium_driver
+            selenium_driver=self.selenium_driver,
+            debug=self.debug
         )
         print("  ✓ Error Corrector ready")
         if self.selenium_driver:
