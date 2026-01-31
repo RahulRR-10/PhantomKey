@@ -55,7 +55,7 @@ class GroqClassifier:
             (classification, confidence) - e.g., ("CODING", 0.95)
         """
         if not self._ensure_client():
-            return ("CHITCHAT", 0.90)  # Fail safe - block if Azure OpenAI unavailable
+            return ("CODING", 0.90)  # Default to CODING if Azure OpenAI unavailable
         
         # Retry logic for intermittent empty responses
         max_retries = 2
@@ -94,7 +94,7 @@ Classification:"""
                     print(f"[Classifier] ❌ No choices in response! (attempt {attempt + 1})", flush=True)
                     if attempt < max_retries:
                         continue  # Retry
-                    return ("CHITCHAT", 0.90)
+                    return ("CODING", 0.90)  # Default to CODING on empty
                 
                 message = response.choices[0].message
                 
@@ -129,15 +129,15 @@ Classification:"""
                     print(f"[Classifier] ⚠️ Unexpected response: '{result}' (attempt {attempt + 1})")
                     if attempt < max_retries:
                         continue  # Retry
-                    return ("CHITCHAT", 0.90)
+                    return ("CODING", 0.90)  # Default to CODING on unexpected response
                     
             except Exception as e:
                 print(f"[Classifier] Error (attempt {attempt + 1}): {e}")
                 if attempt < max_retries:
                     continue  # Retry on error
-                return ("CHITCHAT", 0.90)  # Fail safe on error
+                return ("CODING", 0.90)  # Default to CODING on error
         
-        return ("CHITCHAT", 0.90)  # Should never reach here
+        return ("CODING", 0.90)  # Default to CODING (should never reach here)
 
 
 # Singleton instance

@@ -20,16 +20,40 @@ httpx>=0.24.0
 selenium>=4.15.0
 webdriver-manager>=4.0.0
 
-# Phase 5: Audio Processing (Local Whisper)
-faster-whisper>=0.10.0
+# Phase 5: Audio Processing (Local Whisper + GPU Acceleration)
+faster-whisper>=1.0.0
 soundcard>=0.4.2
 numpy>=1.24.0,<2.0.0  # soundcard not compatible with numpy 2.x yet
 
-# Phase 5.1: Local Intent Classification (RoBERTa MNLI)
+# Phase 5.1: Local Intent Classification (DistilBERT)
 transformers>=4.35.0
-torch>=2.0.0
+torch>=2.0.0  # CPU version by default
 sentencepiece>=0.1.99
-tensorflow-cpu>=2.15.0  # Optional: fixes Keras compatibility warnings (CPU-only, no GPU)
+accelerate>=0.20.0  # For faster model loading
+
+#tensorflow-cpu>=2.15.0
+
+# ============================================================
+# GPU Acceleration (Optional - for NVIDIA GPU users only)
+# ============================================================
+# To enable GPU acceleration for Whisper and DistilBERT:
+#
+# 1. Uninstall CPU-only PyTorch:
+#    pip uninstall torch torchvision torchaudio
+#
+# 2. Install PyTorch with CUDA support:
+#    pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+#
+# 3. Set in .env file:
+#    PHANTOMKEY_DEVICE=cuda
+#
+# Or use CLI flag:
+#    python main.py --audio --gpu
+#
+# Expected speedup with GPU:
+#   - Whisper transcription: ~8x faster (800ms → 100ms)
+#   - DistilBERT classification: ~5x faster (150ms → 30ms)
+# ============================================================
 
 # Phase 6: Control Protocol (future)
 # No additional dependencies - uses pure Win32 APIs

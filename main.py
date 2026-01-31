@@ -25,6 +25,27 @@ import threading
 # Add current directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# ============================================================
+# CRITICAL: Parse GPU flags BEFORE importing config
+# This allows --gpu/--cpu flags to set env vars before config loads
+# ============================================================
+def _parse_gpu_flags_early():
+    """Parse only GPU-related flags before config import."""
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument('--gpu', action='store_true')
+    parser.add_argument('--cpu', action='store_true')
+    args, _ = parser.parse_known_args()
+    
+    if args.gpu and args.cpu:
+        print("Error: Cannot use both --gpu and --cpu flags")
+        sys.exit(1)
+    elif args.gpu:
+        os.environ['PHANTOMKEY_DEVICE'] = 'cuda'
+    elif args.cpu:
+        os.environ['PHANTOMKEY_DEVICE'] = 'cpu'
+
+_parse_gpu_flags_early()
+
 # Also suppress TensorFlow/Keras at environment level
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'  # Suppress all TF logs (errors only)
 
@@ -54,8 +75,21 @@ try:
     from core.audio_processor import AudioProcessor
     from ai.local_whisper import LocalWhisper
     from ai.distilbert_classifier import DistilBERTClassifier
-    from config import AUDIO_WHISPER_DEVICE, AUDIO_WHISPER_COMPUTE
     AUDIO_AVAILABLE = True
+except ImportError:
+    pass
+
+# GPU utilities (optional)
+GPU_UTILS_AVAILABLE = False
+try:
+    from utils.gpu_utils import (
+        detect_gpu, 
+        print_gpu_status, 
+        log_device_config,
+        get_device_for_whisper,
+        get_device_for_classifier
+    )
+    GPU_UTILS_AVAILABLE = True
 except ImportError:
     pass
 
@@ -196,18 +230,30 @@ class PhantomKey:
         
         if AUDIO_AVAILABLE and audio:
             print("\n[7/7] Initializing Audio Processing...")
+            
+            # Get device configuration
+            if GPU_UTILS_AVAILABLE:
+                whisper_device, whisper_compute = get_device_for_whisper()
+                classifier_device = get_device_for_classifier()
+                print_gpu_status(show_details=True)
+            else:
+                whisper_device = "cpu"
+                whisper_compute = "int8"
+                classifier_device = "cpu"
+                print("  ℹ GPU utilities not loaded, using CPU")
+            
             try:
                 self.local_whisper = LocalWhisper(
                     model_size=AUDIO_WHISPER_MODEL,
-                    device=AUDIO_WHISPER_DEVICE,
-                    compute_type=AUDIO_WHISPER_COMPUTE,
+                    device=whisper_device,
+                    compute_type=whisper_compute,
                     buffer_duration=AUDIO_WHISPER_BUFFER
                 )
-                print(f"  ✓ Whisper: {AUDIO_WHISPER_MODEL} on {AUDIO_WHISPER_DEVICE}")
+                print(f"  ✓ Whisper: {AUDIO_WHISPER_MODEL} on {whisper_device} ({whisper_compute})")
                 
-                # Use DistilBERT classifier (faster than RoBERTa)
-                self.classifier = DistilBERTClassifier()
-                print("  📦 Preloading DistilBERT classifier...")
+                # Use DistilBERT classifier (auto device detection)
+                self.classifier = DistilBERTClassifier(device=classifier_device)
+                print(f"  📦 Preloading DistilBERT classifier (target: {classifier_device})...")
                 self.classifier.load_model()  # Preload at startup
                 
                 self.audio_processor = AudioProcessor(
@@ -556,8 +602,21 @@ def main():
         action='store_true',
         help='Enable real-time audio instruction capture'
     )
+    parser.add_argument(
+        '--gpu',
+        action='store_true',
+        help='Force GPU acceleration for audio models (requires CUDA)'
+    )
+    parser.add_argument(
+        '--cpu',
+        action='store_true',
+        help='Force CPU mode for audio models (disable GPU)'
+    )
     
     args = parser.parse_args()
+    
+    # Note: --gpu and --cpu flags are handled early (before config import)
+    # See _parse_gpu_flags_early() at top of file
     
     # Test API mode
     if args.test_api:

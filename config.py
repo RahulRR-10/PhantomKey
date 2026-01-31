@@ -102,5 +102,33 @@ AUDIO_ENERGY_THRESHOLD = 0.01      # Minimum audio energy to consider
 # Whisper model settings
 AUDIO_WHISPER_MODEL = "base.en"    # tiny.en = fastest, base.en = more accurate
 AUDIO_WHISPER_BUFFER = 2.0         # Buffer duration in seconds (reduced for faster response)
-AUDIO_WHISPER_DEVICE = "cpu"       # Use CPU (CUDA requires cublas64_12.dll)
-AUDIO_WHISPER_COMPUTE = "int8"     # CPU-optimized compute type
+
+# ============================================================
+# GPU Acceleration Settings
+# ============================================================
+# These are loaded from environment variables with fallback defaults
+# See .env.example for configuration options
+
+import os
+
+# Try to load .env file if python-dotenv is available
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass  # python-dotenv not installed, use system env vars only
+
+def _get_device_setting(env_var: str, default: str = "auto") -> str:
+    """Get device setting from environment variable."""
+    return os.getenv(env_var, default).strip().lower() or default
+
+# Global device setting (auto, cpu, cuda, cuda:0, cuda:1, etc.)
+PHANTOMKEY_DEVICE = _get_device_setting("PHANTOMKEY_DEVICE", "auto")
+
+# Component-specific overrides (empty = use global setting)
+PHANTOMKEY_WHISPER_DEVICE = _get_device_setting("PHANTOMKEY_WHISPER_DEVICE", "")
+PHANTOMKEY_CLASSIFIER_DEVICE = _get_device_setting("PHANTOMKEY_CLASSIFIER_DEVICE", "")
+
+# Legacy settings (for backward compatibility) - will be overridden by gpu_utils
+AUDIO_WHISPER_DEVICE = "cpu"       # Default, actual device resolved at runtime
+AUDIO_WHISPER_COMPUTE = "int8"     # Default, actual compute type resolved at runtime
