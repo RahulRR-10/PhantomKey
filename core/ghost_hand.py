@@ -176,37 +176,42 @@ class VacuumState:
     Vacuum mode: When buffer is empty, absorb (suppress) all keystrokes.
     This prevents user's random typing from appearing while AI is thinking.
     
-    Auto-release: If buffer is empty for 3 consecutive key presses,
-    automatically disable suppression to prevent hanging.
+    Auto-release: If buffer is empty for 2 seconds, automatically disable
+    suppression to prevent hanging.
     """
     
-    # Number of empty-buffer key presses before auto-releasing suppression
-    EMPTY_BUFFER_THRESHOLD = 3
+    # Seconds to suppress keystrokes when buffer is empty before auto-releasing
+    EMPTY_BUFFER_TIMEOUT = 2.0
 
     def __init__(self):
         self.active = True         # Vacuum is active when no solution loaded
-        self._empty_press_count = 0  # Counter for empty buffer key presses
+        self._empty_start_time = None  # Timestamp when buffer first became empty
 
     def should_absorb(self, buffer: SolutionBuffer) -> bool:
         """
         Determine if keystroke should be absorbed (suppressed).
         Returns True if buffer is empty (AI thinking state).
         
-        Auto-releases suppression after EMPTY_BUFFER_THRESHOLD consecutive
-        key presses with an empty buffer to prevent hanging.
+        Auto-releases suppression after EMPTY_BUFFER_TIMEOUT seconds
+        with an empty buffer to prevent hanging.
         """
         if buffer.is_empty():
-            self._empty_press_count += 1
+            current_time = time.time()
             
-            # Auto-release: If buffer has been empty for too many key presses,
+            # Start the timer if this is the first empty check
+            if self._empty_start_time is None:
+                self._empty_start_time = current_time
+            
+            # Auto-release: If buffer has been empty for too long,
             # stop suppressing to prevent the UI from hanging
-            if self._empty_press_count >= self.EMPTY_BUFFER_THRESHOLD:
+            elapsed = current_time - self._empty_start_time
+            if elapsed >= self.EMPTY_BUFFER_TIMEOUT:
                 return False  # Don't absorb - let keys through
             
             return True  # Still absorbing
         else:
-            # Buffer has content - reset counter
-            self._empty_press_count = 0
+            # Buffer has content - reset timer
+            self._empty_start_time = None
             return False
 
     def absorb_keystroke(self) -> int:
@@ -216,8 +221,9 @@ class VacuumState:
         """
         return 1  # Suppress the keystroke
     
-    def reset_empty_counter(self) -> None:
-        """Reset the empty buffer press counter."""
+    def reset_empty_timer(self) -> None:
+        """Reset the empty buffer timer."""
+        self._empty_start_time = None
         self._empty_press_count = 0
 
 
@@ -588,8 +594,8 @@ class GhostHand:
         """Resume substitution."""
         with self.state_lock:
             self.paused = False
-        # Reset the empty buffer counter to give fresh chance for suppression
-        self.vacuum.reset_empty_counter()
+        # Reset the empty buffer timer to give fresh chance for suppression
+        self.vacuum.reset_empty_timer()
 
     def is_paused(self) -> bool:
         """Check if currently paused."""
@@ -749,8 +755,8 @@ class GhostHand:
         # The user will type this part manually (Elastic Substitution)
         self.buffer.load(new_suffix)
         
-        # 9.5. Reset vacuum empty counter since we have fresh content
-        self.vacuum.reset_empty_counter()
+        # 9.5. Reset vacuum empty timer since we have fresh content
+        self.vacuum.reset_empty_timer()
         
         # 10. Sync the Eraser's internal state to the common prefix
         # This ensures the eraser knows where we are starting from
