@@ -304,6 +304,27 @@ class PhantomKey:
         self.control.set_kill_handler(self._on_kill)
         self.control.set_interrupt_handler(self._on_interrupt)
         self.control.set_error_correct_handler(self._handle_error_correct)
+        
+        # Register screenshot and deploy as PRIORITY hotkeys in GhostHand
+        # This ensures they're detected at the low-level keyboard hook,
+        # bypassing any potential delays from RegisterHotKey or audio processing
+        from config import VK_OEM_4, VK_OEM_6
+        
+        # VK_OEM_4 = 0xDB = '[' key (screenshot)
+        self.ghost_hand.register_priority_hotkey(
+            ctrl=True, alt=True, shift=False,
+            vk_code=VK_OEM_4,
+            callback=self._on_capture
+        )
+        
+        # VK_OEM_6 = 0xDD = ']' key (deploy)
+        self.ghost_hand.register_priority_hotkey(
+            ctrl=True, alt=True, shift=False,
+            vk_code=VK_OEM_6,
+            callback=self._on_deploy
+        )
+        
+        print("  ✓ Priority hotkeys registered (Ctrl+Alt+[ and Ctrl+Alt+])")
     
     def _on_capture(self) -> None:
         """Handler for Ctrl+Alt+[: Capture screenshot."""

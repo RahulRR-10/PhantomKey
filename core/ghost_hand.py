@@ -310,6 +310,11 @@ class GhostHand:
     3. Inject substituted characters from solution buffer
 
     The hook runs in a dedicated thread with its own message loop.
+    
+    Priority Hotkeys:
+    - Supports registering high-priority hotkey callbacks that are detected
+      at the low-level keyboard hook level, ensuring they're never missed
+      even during heavy processing (e.g., audio classification).
     """
 
     def __init__(self):
@@ -328,6 +333,67 @@ class GhostHand:
 
         # Lock for thread-safe state changes
         self.state_lock = threading.Lock()
+        
+        # Priority hotkeys - detected at hook level for guaranteed delivery
+        # Format: {(modifiers_tuple, vk_code): callback}
+        # modifiers_tuple = (ctrl: bool, alt: bool, shift: bool)
+        self._priority_hotkeys = {}
+        self._priority_hotkey_lock = threading.Lock()
+    
+    def register_priority_hotkey(self, ctrl: bool, alt: bool, shift: bool, 
+                                  vk_code: int, callback) -> None:
+        """
+        Register a priority hotkey that's detected at the low-level hook.
+        
+        These hotkeys are guaranteed to be detected even during heavy processing
+        because they're checked at the keyboard hook level before any other processing.
+        
+        Args:
+            ctrl: Require Ctrl modifier
+            alt: Require Alt modifier  
+            shift: Require Shift modifier
+            vk_code: Virtual key code (e.g., VK_OEM_4 for '[')
+            callback: Function to call when hotkey is pressed (runs in separate thread)
+        """
+        with self._priority_hotkey_lock:
+            key = ((ctrl, alt, shift), vk_code)
+            self._priority_hotkeys[key] = callback
+    
+    def unregister_priority_hotkey(self, ctrl: bool, alt: bool, shift: bool, 
+                                    vk_code: int) -> None:
+        """Unregister a priority hotkey."""
+        with self._priority_hotkey_lock:
+            key = ((ctrl, alt, shift), vk_code)
+            if key in self._priority_hotkeys:
+                del self._priority_hotkeys[key]
+    
+    def _check_priority_hotkeys(self, vk_code: int) -> bool:
+        """
+        Check if the current key press matches a priority hotkey.
+        
+        Args:
+            vk_code: The virtual key code being pressed
+            
+        Returns:
+            True if a priority hotkey was triggered (suppress the key)
+        """
+        # Get current modifier state using GetAsyncKeyState
+        GetAsyncKeyState = ctypes.windll.user32.GetAsyncKeyState
+        
+        ctrl_pressed = GetAsyncKeyState(VK_CONTROL) & 0x8000 != 0
+        alt_pressed = GetAsyncKeyState(VK_MENU) & 0x8000 != 0
+        shift_pressed = GetAsyncKeyState(VK_SHIFT) & 0x8000 != 0
+        
+        key = ((ctrl_pressed, alt_pressed, shift_pressed), vk_code)
+        
+        with self._priority_hotkey_lock:
+            callback = self._priority_hotkeys.get(key)
+            if callback:
+                # Run callback in separate thread to not block the hook
+                threading.Thread(target=callback, daemon=True).start()
+                return True
+        
+        return False
 
     def _is_our_injection(self, kb_struct: KBDLLHOOKSTRUCT) -> bool:
         """
@@ -375,6 +441,19 @@ class GhostHand:
         if wParam not in (WM_KEYDOWN, WM_SYSKEYDOWN):
             return CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
 
+        # Get virtual key code early for priority hotkey check
+        vk_code = kb_struct.vkCode
+
+        # ============================================================
+        # PRIORITY HOTKEYS: Check FIRST before any other processing
+        # ============================================================
+        # These are high-priority shortcuts (like screenshot Ctrl+Alt+[)
+        # that must be detected even during heavy audio processing.
+        # Check this BEFORE the pause check so hotkeys work even when paused.
+        if self._check_priority_hotkeys(vk_code):
+            # Priority hotkey was triggered - suppress the key and let callback handle it
+            return 1
+
         # ============================================================
         # Check if paused - pass through all keystrokes
         # ============================================================
@@ -385,7 +464,6 @@ class GhostHand:
         # ============================================================
         # Check for modifier keys - pass through (Alt, Ctrl, Shift)
         # ============================================================
-        vk_code = kb_struct.vkCode
         # VK_CONTROL=0x11, VK_SHIFT=0x10, VK_MENU=0x12 (Alt)
         # Also include left/right variants: 0xA0-0xA5
         if vk_code in (VK_CONTROL, VK_SHIFT, VK_MENU,
