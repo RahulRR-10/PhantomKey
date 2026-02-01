@@ -175,17 +175,44 @@ class VacuumState:
     """
     Vacuum mode: When buffer is empty, absorb (suppress) all keystrokes.
     This prevents user's random typing from appearing while AI is thinking.
+    
+    Auto-release: If buffer is empty for 2 seconds, automatically disable
+    suppression to prevent hanging.
     """
+    
+    # Seconds to suppress keystrokes when buffer is empty before auto-releasing
+    EMPTY_BUFFER_TIMEOUT = 2.0
 
     def __init__(self):
         self.active = True         # Vacuum is active when no solution loaded
+        self._empty_start_time = None  # Timestamp when buffer first became empty
 
     def should_absorb(self, buffer: SolutionBuffer) -> bool:
         """
         Determine if keystroke should be absorbed (suppressed).
         Returns True if buffer is empty (AI thinking state).
+        
+        Auto-releases suppression after EMPTY_BUFFER_TIMEOUT seconds
+        with an empty buffer to prevent hanging.
         """
-        return buffer.is_empty()
+        if buffer.is_empty():
+            current_time = time.time()
+            
+            # Start the timer if this is the first empty check
+            if self._empty_start_time is None:
+                self._empty_start_time = current_time
+            
+            # Auto-release: If buffer has been empty for too long,
+            # stop suppressing to prevent the UI from hanging
+            elapsed = current_time - self._empty_start_time
+            if elapsed >= self.EMPTY_BUFFER_TIMEOUT:
+                return False  # Don't absorb - let keys through
+            
+            return True  # Still absorbing
+        else:
+            # Buffer has content - reset timer
+            self._empty_start_time = None
+            return False
 
     def absorb_keystroke(self) -> int:
         """
@@ -193,6 +220,11 @@ class VacuumState:
         The hook callback returns 1 instead of calling CallNextHookEx.
         """
         return 1  # Suppress the keystroke
+    
+    def reset_empty_timer(self) -> None:
+        """Reset the empty buffer timer."""
+        self._empty_start_time = None
+        self._empty_press_count = 0
 
 
 # ============================================================
@@ -278,6 +310,11 @@ class GhostHand:
     3. Inject substituted characters from solution buffer
 
     The hook runs in a dedicated thread with its own message loop.
+    
+    Priority Hotkeys:
+    - Supports registering high-priority hotkey callbacks that are detected
+      at the low-level keyboard hook level, ensuring they're never missed
+      even during heavy processing (e.g., audio classification).
     """
 
     def __init__(self):
@@ -296,6 +333,67 @@ class GhostHand:
 
         # Lock for thread-safe state changes
         self.state_lock = threading.Lock()
+        
+        # Priority hotkeys - detected at hook level for guaranteed delivery
+        # Format: {(modifiers_tuple, vk_code): callback}
+        # modifiers_tuple = (ctrl: bool, alt: bool, shift: bool)
+        self._priority_hotkeys = {}
+        self._priority_hotkey_lock = threading.Lock()
+    
+    def register_priority_hotkey(self, ctrl: bool, alt: bool, shift: bool, 
+                                  vk_code: int, callback) -> None:
+        """
+        Register a priority hotkey that's detected at the low-level hook.
+        
+        These hotkeys are guaranteed to be detected even during heavy processing
+        because they're checked at the keyboard hook level before any other processing.
+        
+        Args:
+            ctrl: Require Ctrl modifier
+            alt: Require Alt modifier  
+            shift: Require Shift modifier
+            vk_code: Virtual key code (e.g., VK_OEM_4 for '[')
+            callback: Function to call when hotkey is pressed (runs in separate thread)
+        """
+        with self._priority_hotkey_lock:
+            key = ((ctrl, alt, shift), vk_code)
+            self._priority_hotkeys[key] = callback
+    
+    def unregister_priority_hotkey(self, ctrl: bool, alt: bool, shift: bool, 
+                                    vk_code: int) -> None:
+        """Unregister a priority hotkey."""
+        with self._priority_hotkey_lock:
+            key = ((ctrl, alt, shift), vk_code)
+            if key in self._priority_hotkeys:
+                del self._priority_hotkeys[key]
+    
+    def _check_priority_hotkeys(self, vk_code: int) -> bool:
+        """
+        Check if the current key press matches a priority hotkey.
+        
+        Args:
+            vk_code: The virtual key code being pressed
+            
+        Returns:
+            True if a priority hotkey was triggered (suppress the key)
+        """
+        # Get current modifier state using GetAsyncKeyState
+        GetAsyncKeyState = ctypes.windll.user32.GetAsyncKeyState
+        
+        ctrl_pressed = GetAsyncKeyState(VK_CONTROL) & 0x8000 != 0
+        alt_pressed = GetAsyncKeyState(VK_MENU) & 0x8000 != 0
+        shift_pressed = GetAsyncKeyState(VK_SHIFT) & 0x8000 != 0
+        
+        key = ((ctrl_pressed, alt_pressed, shift_pressed), vk_code)
+        
+        with self._priority_hotkey_lock:
+            callback = self._priority_hotkeys.get(key)
+            if callback:
+                # Run callback in separate thread to not block the hook
+                threading.Thread(target=callback, daemon=True).start()
+                return True
+        
+        return False
 
     def _is_our_injection(self, kb_struct: KBDLLHOOKSTRUCT) -> bool:
         """
@@ -343,6 +441,19 @@ class GhostHand:
         if wParam not in (WM_KEYDOWN, WM_SYSKEYDOWN):
             return CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
 
+        # Get virtual key code early for priority hotkey check
+        vk_code = kb_struct.vkCode
+
+        # ============================================================
+        # PRIORITY HOTKEYS: Check FIRST before any other processing
+        # ============================================================
+        # These are high-priority shortcuts (like screenshot Ctrl+Alt+[)
+        # that must be detected even during heavy audio processing.
+        # Check this BEFORE the pause check so hotkeys work even when paused.
+        if self._check_priority_hotkeys(vk_code):
+            # Priority hotkey was triggered - suppress the key and let callback handle it
+            return 1
+
         # ============================================================
         # Check if paused - pass through all keystrokes
         # ============================================================
@@ -353,7 +464,6 @@ class GhostHand:
         # ============================================================
         # Check for modifier keys - pass through (Alt, Ctrl, Shift)
         # ============================================================
-        vk_code = kb_struct.vkCode
         # VK_CONTROL=0x11, VK_SHIFT=0x10, VK_MENU=0x12 (Alt)
         # Also include left/right variants: 0xA0-0xA5
         if vk_code in (VK_CONTROL, VK_SHIFT, VK_MENU,
@@ -361,10 +471,14 @@ class GhostHand:
             return CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
 
         # ============================================================
-        # Vacuum State: Buffer empty → absorb keystroke
+        # Vacuum State: Buffer empty → check if should absorb or pass through
         # ============================================================
-        if self.vacuum.should_absorb(self.buffer):
-            return self.vacuum.absorb_keystroke()  # Returns 1 (suppress)
+        if self.buffer.is_empty():
+            if self.vacuum.should_absorb(self.buffer):
+                return self.vacuum.absorb_keystroke()  # Returns 1 (suppress)
+            else:
+                # Vacuum has released (after 3 empty presses) - let keystroke through
+                return CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
 
         # ============================================================
         # Elastic Substitution: Pop char from buffer and inject
@@ -452,8 +566,13 @@ class GhostHand:
             # Suppress original keystroke by returning 1
             return 1
 
-        # Buffer exhausted during this call - vacuum kicks in
-        return self.vacuum.absorb_keystroke()
+        # Buffer exhausted during this call
+        # Check if vacuum wants to absorb, or if we should let keys through
+        if self.vacuum.should_absorb(self.buffer):
+            return self.vacuum.absorb_keystroke()
+        else:
+            # Vacuum has released (after 3 empty presses) - let keystroke through
+            return CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
 
     def _hook_thread_func(self):
         """
@@ -553,6 +672,8 @@ class GhostHand:
         """Resume substitution."""
         with self.state_lock:
             self.paused = False
+        # Reset the empty buffer timer to give fresh chance for suppression
+        self.vacuum.reset_empty_timer()
 
     def is_paused(self) -> bool:
         """Check if currently paused."""
@@ -711,6 +832,9 @@ class GhostHand:
         # 9. Load ONLY the new untyped suffix into the buffer
         # The user will type this part manually (Elastic Substitution)
         self.buffer.load(new_suffix)
+        
+        # 9.5. Reset vacuum empty timer since we have fresh content
+        self.vacuum.reset_empty_timer()
         
         # 10. Sync the Eraser's internal state to the common prefix
         # This ensures the eraser knows where we are starting from
