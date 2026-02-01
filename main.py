@@ -308,6 +308,16 @@ class PhantomKey:
     def _on_capture(self) -> None:
         """Handler for Ctrl+Alt+[: Capture screenshot."""
         try:
+            # CRITICAL: Pause audio processing IMMEDIATELY to prevent classification
+            # from blocking or interfering with the screenshot hotkey
+            # This ensures Ctrl+Alt+[ always takes priority over audio classification
+            audio_was_running = False
+            if self.audio_processor and self.audio_processor.is_running():
+                audio_was_running = True
+                self.audio_processor.pause()
+                if self.debug:
+                    print("  ⏸ Audio paused for capture")
+            
             # Record timestamp of first screenshot (for audio context)
             # We capture audio from 20 seconds before the first screenshot
             if self.perception.get_evidence_count() == 0:
@@ -318,8 +328,20 @@ class PhantomKey:
             self.perception.add_evidence()
             count = self.perception.get_evidence_count()
             print(f"📸 Screenshot captured! Evidence stack: {count}")
+            
+            # Resume audio processing after capture (but keep audio history intact)
+            if audio_was_running and self.audio_processor:
+                self.audio_processor.resume()
+                if self.debug:
+                    print("  ▶ Audio resumed after capture")
         except Exception as e:
             print(f"⚠ Capture error: {e}")
+            # Ensure audio is resumed even on error
+            if self.audio_processor:
+                try:
+                    self.audio_processor.resume()
+                except:
+                    pass
     
     def _on_deploy(self) -> None:
         """

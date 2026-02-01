@@ -138,8 +138,15 @@ class AudioProcessor:
         print("[AudioProcessor] Stopped")
     
     def pause(self) -> None:
-        """Pause processing."""
+        """
+        Pause processing immediately.
+        
+        This method is called when screenshot hotkey is pressed to ensure
+        the hotkey handler takes priority over audio classification.
+        """
         self._paused = True
+        # Reset state machine to IDLE so we start fresh after resume
+        self._state = ProcessorState.IDLE
         self.whisper.clear_buffer()
         self._audio_buffer = ""
         self._last_transcript = ""
@@ -264,8 +271,19 @@ class AudioProcessor:
                     time.sleep(2.0)
                     continue
                 
+                # Check pause flag again before potentially blocking transcription
+                if self._paused:
+                    time.sleep(0.05)
+                    continue
+                
                 # Transcribe current buffer
                 transcript = self.whisper.transcribe()
+                
+                # Check pause flag immediately after transcription (screenshot takes priority)
+                if self._paused:
+                    time.sleep(0.05)
+                    continue
+                
                 current_time = time.time()
                 
                 # Periodic heartbeat for debug mode (every 5 seconds)
@@ -332,9 +350,25 @@ class AudioProcessor:
                         print(f"Buffer: {self._audio_buffer}")
                         print(f"{'='*70}\n")
                         
+                        # Check if paused before classification (screenshot hotkey takes priority)
+                        if self._paused:
+                            if self.debug:
+                                print("[AudioProcessor] ⏸ Paused before classification - aborting")
+                            self._state = ProcessorState.RESET
+                            continue
+                        
                         # Send to GPT-5.2 classifier
                         if self.groq_classifier and self._audio_buffer.strip():
                             classification, confidence = self.groq_classifier.classify(self._audio_buffer)
+                            
+                            # Check if paused AFTER classification (screenshot hotkey takes priority)
+                            # This ensures we don't execute if user pressed screenshot during classification
+                            if self._paused:
+                                if self.debug:
+                                    print("[AudioProcessor] ⏸ Paused after classification - aborting execution")
+                                self._state = ProcessorState.RESET
+                                continue
+                            
                             print(f"[AudioProcessor] 🔍 GPT-5.2 result: {classification} ({confidence:.0%})")
                             
                             if classification == "CODING":
