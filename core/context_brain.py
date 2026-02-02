@@ -279,7 +279,7 @@ class ContextBrain:
             from ai.api_client import AIClientDual
             self.ai_client_dual = AIClientDual()
             self.ai_client = None  # Not used in dual mode
-            print("[ContextBrain] Using DUAL-LLM mode (4o vision + 4.1 coding)")
+            print("[ContextBrain] Using DUAL-LLM mode (4o vision + 5.2 coding)")
         else:
             # Traditional single-model mode
             self.ai_client = ai_client or AIClient()
@@ -581,11 +581,7 @@ class ContextBrain:
         instruction: Optional[str] = None
     ) -> str:
         """
-        Process evidence using dual-LLM architecture (4o vision + 4.1 coding).
-        
-        Two-stage pipeline:
-        1. Stage 1 (GPT-4o): Analyze screenshots → Extract structured JSON
-        2. Stage 2 (GPT-4.1): JSON context → Generate code
+        Process evidence using dual-LLM architecture (4o vision + 5.2 coding).
         
         Args:
             images: List of base64-encoded screenshots
@@ -645,16 +641,17 @@ class ContextBrain:
                 winsound.Beep(600, 150)  # Lower beep for coding stage
             
             print("\n" + "="*60)
-            print("🤖 STAGE 2: Code Generation (GPT-4.1)")
+            print("🤖 STAGE 2: Code Generation (GPT-5.2)")
             print("="*60)
             
             # Build coding messages with context
-            # Prioritize audio_context over instruction
-            final_instruction = audio_context or instruction
+            # Note: audio_context here is the hint from recent audio (last 20 seconds)
+            # This is different from a direct audio command - it's just contextual hints
             coding_messages = build_coding_messages(
                 vision_context,
-                instruction=final_instruction,
-                programmatic_context=programmatic_context
+                instruction=instruction,  # User's explicit instruction (if any)
+                programmatic_context=programmatic_context,
+                audio_hint=audio_context  # Audio hint from last 20 seconds (optional)
             )
             
             # Generate code (don't sanitize yet - need raw for analysis)
@@ -713,7 +710,7 @@ class ContextBrain:
         Process audio instruction directly to Stage 2 (skip vision analysis).
         
         This bypasses Stage 1 (screenshot + GPT-4o vision) and sends the
-        audio instruction directly to Stage 2 (GPT-4.1 code generation).
+        audio instruction directly to Stage 2 (GPT-5.2 code generation).
         
         Args:
             audio_instruction: Transcribed audio instruction
@@ -750,7 +747,7 @@ class ContextBrain:
                 winsound.Beep(600, 150)  # Beep for coding stage
             
             print("\n" + "="*60)
-            print("🤖 STAGE 2: Code Generation (GPT-4.1)")
+            print("🤖 STAGE 2: Code Generation (GPT-5.2)")
             print("="*60)
             
             # Build coding messages with audio instruction

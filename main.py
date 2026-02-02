@@ -25,6 +25,27 @@ import threading
 # Add current directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# ============================================================
+# CRITICAL: Parse GPU flags BEFORE importing config
+# This allows --gpu/--cpu flags to set env vars before config loads
+# ============================================================
+def _parse_gpu_flags_early():
+    """Parse only GPU-related flags before config import."""
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument('--gpu', action='store_true')
+    parser.add_argument('--cpu', action='store_true')
+    args, _ = parser.parse_known_args()
+    
+    if args.gpu and args.cpu:
+        print("Error: Cannot use both --gpu and --cpu flags")
+        sys.exit(1)
+    elif args.gpu:
+        os.environ['PHANTOMKEY_DEVICE'] = 'cuda'
+    elif args.cpu:
+        os.environ['PHANTOMKEY_DEVICE'] = 'cpu'
+
+_parse_gpu_flags_early()
+
 # Also suppress TensorFlow/Keras at environment level
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'  # Suppress all TF logs (errors only)
 
@@ -54,8 +75,21 @@ try:
     from core.audio_processor import AudioProcessor
     from ai.local_whisper import LocalWhisper
     from ai.distilbert_classifier import DistilBERTClassifier
-    from config import AUDIO_WHISPER_DEVICE, AUDIO_WHISPER_COMPUTE
     AUDIO_AVAILABLE = True
+except ImportError:
+    pass
+
+# GPU utilities (optional)
+GPU_UTILS_AVAILABLE = False
+try:
+    from utils.gpu_utils import (
+        detect_gpu, 
+        print_gpu_status, 
+        log_device_config,
+        get_device_for_whisper,
+        get_device_for_classifier
+    )
+    GPU_UTILS_AVAILABLE = True
 except ImportError:
     pass
 
@@ -93,7 +127,7 @@ class PhantomKey:
         Args:
             debug: Enable debug mode (verbose logging)
             selenium_driver: Optional Selenium WebDriver for web IDE cursor extraction
-            use_dual_llm: If True, use dual-LLM architecture (4o vision + 4.1 coding)
+            use_dual_llm: If True, use dual-LLM architecture (4o vision + 5.2-chat coding)
             audio: Enable real-time audio instruction capture
         """
         self.debug = debug
@@ -101,6 +135,10 @@ class PhantomKey:
         self._shutdown_event = threading.Event()
         self.selenium_driver = selenium_driver
         self.use_dual_llm = use_dual_llm
+        
+        # Timestamp of first screenshot capture (for audio context)
+        # Used to get the last 20 seconds of audio when deploying
+        self._first_capture_timestamp: float = None
         
         # Initialize components
         print("\n" + "="*50)
@@ -139,7 +177,7 @@ class PhantomKey:
             debug=self.debug
         )
         if self.use_dual_llm:
-            print("  ✓ Context Brain ready (DUAL-LLM mode: 4o + 4.1)")
+            print("  ✓ Context Brain ready (DUAL-LLM mode: 4o + 5.2-chat)")
         else:
             print("  ✓ Context Brain ready (Single-LLM mode)")
         
@@ -179,9 +217,15 @@ class PhantomKey:
             ai_client=error_ai_client,
             port=9222,
             countdown=3,
-            ghost_hand=self.ghost_hand
+            ghost_hand=self.ghost_hand,
+            selenium_driver=self.selenium_driver,
+            debug=self.debug
         )
         print("  ✓ Error Corrector ready")
+        if self.selenium_driver:
+            print("  ✓ Cursor teleportation enabled (Selenium active)")
+        else:
+            print("  ℹ Cursor teleportation disabled (using key navigation fallback)")
         
         # 7. Audio Processing (optional, enabled with --audio flag)
         self.audio_capture = None
@@ -191,18 +235,30 @@ class PhantomKey:
         
         if AUDIO_AVAILABLE and audio:
             print("\n[7/7] Initializing Audio Processing...")
+            
+            # Get device configuration
+            if GPU_UTILS_AVAILABLE:
+                whisper_device, whisper_compute = get_device_for_whisper()
+                classifier_device = get_device_for_classifier()
+                print_gpu_status(show_details=True)
+            else:
+                whisper_device = "cpu"
+                whisper_compute = "int8"
+                classifier_device = "cpu"
+                print("  ℹ GPU utilities not loaded, using CPU")
+            
             try:
                 self.local_whisper = LocalWhisper(
                     model_size=AUDIO_WHISPER_MODEL,
-                    device=AUDIO_WHISPER_DEVICE,
-                    compute_type=AUDIO_WHISPER_COMPUTE,
+                    device=whisper_device,
+                    compute_type=whisper_compute,
                     buffer_duration=AUDIO_WHISPER_BUFFER
                 )
-                print(f"  ✓ Whisper: {AUDIO_WHISPER_MODEL} on {AUDIO_WHISPER_DEVICE}")
+                print(f"  ✓ Whisper: {AUDIO_WHISPER_MODEL} on {whisper_device} ({whisper_compute})")
                 
-                # Use DistilBERT classifier (faster than RoBERTa)
-                self.classifier = DistilBERTClassifier()
-                print("  📦 Preloading DistilBERT classifier...")
+                # Use DistilBERT classifier (auto device detection)
+                self.classifier = DistilBERTClassifier(device=classifier_device)
+                print(f"  📦 Preloading DistilBERT classifier (target: {classifier_device})...")
                 self.classifier.load_model()  # Preload at startup
                 
                 self.audio_processor = AudioProcessor(
@@ -248,15 +304,65 @@ class PhantomKey:
         self.control.set_kill_handler(self._on_kill)
         self.control.set_interrupt_handler(self._on_interrupt)
         self.control.set_error_correct_handler(self._handle_error_correct)
+        
+        # Register screenshot and deploy as PRIORITY hotkeys in GhostHand
+        # This ensures they're detected at the low-level keyboard hook,
+        # bypassing any potential delays from RegisterHotKey or audio processing
+        from config import VK_OEM_4, VK_OEM_6
+        
+        # VK_OEM_4 = 0xDB = '[' key (screenshot)
+        self.ghost_hand.register_priority_hotkey(
+            ctrl=True, alt=True, shift=False,
+            vk_code=VK_OEM_4,
+            callback=self._on_capture
+        )
+        
+        # VK_OEM_6 = 0xDD = ']' key (deploy)
+        self.ghost_hand.register_priority_hotkey(
+            ctrl=True, alt=True, shift=False,
+            vk_code=VK_OEM_6,
+            callback=self._on_deploy
+        )
+        
+        print("  ✓ Priority hotkeys registered (Ctrl+Alt+[ and Ctrl+Alt+])")
     
     def _on_capture(self) -> None:
         """Handler for Ctrl+Alt+[: Capture screenshot."""
         try:
+            # CRITICAL: Pause audio processing IMMEDIATELY to prevent classification
+            # from blocking or interfering with the screenshot hotkey
+            # This ensures Ctrl+Alt+[ always takes priority over audio classification
+            audio_was_running = False
+            if self.audio_processor and self.audio_processor.is_running():
+                audio_was_running = True
+                self.audio_processor.pause()
+                if self.debug:
+                    print("  ⏸ Audio paused for capture")
+            
+            # Record timestamp of first screenshot (for audio context)
+            # We capture audio from 20 seconds before the first screenshot
+            if self.perception.get_evidence_count() == 0:
+                self._first_capture_timestamp = time.time()
+                if self.debug:
+                    print(f"  ⏱ First capture timestamp recorded")
+            
             self.perception.add_evidence()
             count = self.perception.get_evidence_count()
             print(f"📸 Screenshot captured! Evidence stack: {count}")
+            
+            # Resume audio processing after capture (but keep audio history intact)
+            if audio_was_running and self.audio_processor:
+                self.audio_processor.resume()
+                if self.debug:
+                    print("  ▶ Audio resumed after capture")
         except Exception as e:
             print(f"⚠ Capture error: {e}")
+            # Ensure audio is resumed even on error
+            if self.audio_processor:
+                try:
+                    self.audio_processor.resume()
+                except:
+                    pass
     
     def _on_deploy(self) -> None:
         """
@@ -269,6 +375,7 @@ class PhantomKey:
         CASE B (Regenerate): If evidence stack HAS ITEMS:
             - User manually added new context (pressed Ctrl+Alt+[) while paused
             - Pause hand, grab evidence, call AI, load NEW solution, resume
+            - Also retrieves last 20 seconds of audio context (if available)
         """
         # Check if evidence stack has new screenshots
         has_new_evidence = self.perception.has_evidence()
@@ -310,20 +417,33 @@ class PhantomKey:
             if ghost_state:
                 print(f"📝 Current code context: {len(ghost_state)} chars")
             
-            # 5. Process with AI
+            # 5. Get audio context from last 20 seconds (if audio is enabled)
+            # This captures any verbal hints the user may have said before/during screenshots
+            audio_hint_context = None
+            if self.audio_processor and self._first_capture_timestamp:
+                # Get transcript from 20 seconds before the first screenshot
+                since_time = self._first_capture_timestamp - 20.0  # 20 seconds before first SS
+                audio_hint_context = self.audio_processor.get_recent_transcript(since_timestamp=since_time)
+                if audio_hint_context:
+                    print(f"🎤 Audio context captured: \"{audio_hint_context[:80]}{'...' if len(audio_hint_context) > 80 else ''}\"")
+            
+            # Reset the first capture timestamp for next deployment cycle
+            self._first_capture_timestamp = None
+            
+            # 6. Process with AI
             print("🤖 Sending to Azure OpenAI...")
             start_time = time.time()
             
             code = self.brain.process_evidence(
                 images=images,
-                audio_context=None,  # No audio in MVP
+                audio_context=audio_hint_context,  # Pass audio context for hints
                 instruction=None     # Let AI figure it out from screenshots
             )
             
             elapsed = time.time() - start_time
             print(f"⏱ AI response received in {elapsed:.1f}s")
             
-            # 6. Load solution if we got code
+            # 7. Load solution if we got code
             if code and code.strip():
                 self.ghost_hand.load_solution(code)
                 
@@ -341,7 +461,7 @@ class PhantomKey:
                 traceback.print_exc()
         
         finally:
-            # 7. Resume GhostHand
+            # 8. Resume GhostHand
             self.ghost_hand.resume()
             print("▶ Ghost Hand resumed")
             
@@ -544,15 +664,28 @@ def main():
     parser.add_argument(
         '--dual-llm',
         action='store_true',
-        help='Use dual LLM setup (4o for vision, 4.1 for coding)'
+        help='Use dual LLM setup (4o for vision, 5.2-chat for coding)'
     )
     parser.add_argument(
         '--audio',
         action='store_true',
         help='Enable real-time audio instruction capture'
     )
+    parser.add_argument(
+        '--gpu',
+        action='store_true',
+        help='Force GPU acceleration for audio models (requires CUDA)'
+    )
+    parser.add_argument(
+        '--cpu',
+        action='store_true',
+        help='Force CPU mode for audio models (disable GPU)'
+    )
     
     args = parser.parse_args()
+    
+    # Note: --gpu and --cpu flags are handled early (before config import)
+    # See _parse_gpu_flags_early() at top of file
     
     # Test API mode
     if args.test_api:

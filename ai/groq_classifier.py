@@ -55,7 +55,7 @@ class GroqClassifier:
             (classification, confidence) - e.g., ("CODING", 0.95)
         """
         if not self._ensure_client():
-            return ("CHITCHAT", 0.90)  # Fail safe - block if Azure OpenAI unavailable
+            return ("CODING", 0.90)  # Default to CODING if Azure OpenAI unavailable
         
         # Retry logic for intermittent empty responses
         max_retries = 2
@@ -73,8 +73,22 @@ class GroqClassifier:
                 # Simplified prompt - very direct to avoid ambiguity
                 prompt = f"""Classify this text. Reply with exactly one word: CODING or CHITCHAT
 
-CODING = programming problem, algorithm, code task, technical question
-CHITCHAT = conversation, greetings, non-coding talk
+CODING = A request that can be answered with ONLY executable code (no explanations needed).
+Examples of CODING:
+- "reverse a string"
+- "write a function to find duplicates in array"
+- "implement binary search"
+- "solve this leetcode problem"
+- "give me the code for merge sort"
+
+CHITCHAT = EVERYTHING ELSE, including:
+- Conceptual questions: "explain how quicksort works", "what is Big O notation"
+- Approach questions: "tell me your approach", "how would you solve this", "walk me through the logic"
+- Best practices: "what are good variable naming conventions", "how to write clean code"
+- Comparisons: "when to use BFS vs DFS", "difference between stack and queue"
+- General conversation: greetings, filler words, non-technical talk
+
+KEY RULE: If the answer requires explanation, discussion, or cannot be purely code → CHITCHAT
 
 Text: {text}
 
@@ -83,7 +97,7 @@ Classification:"""
                 response = self.client.chat.completions.create(
                     model=self.deployment,
                     messages=[
-                        {"role": "system", "content": "You are a classifier. Always respond with exactly one word: CODING or CHITCHAT. Never respond with anything else."},
+                        {"role": "system", "content": "You are a classifier. Classify if text can be answered with ONLY executable code (CODING) or requires explanation/discussion (CHITCHAT). Respond with exactly one word: CODING or CHITCHAT."},
                         {"role": "user", "content": prompt}
                     ],
                     max_completion_tokens=150,  # Increased for reasoning overhead
@@ -94,7 +108,7 @@ Classification:"""
                     print(f"[Classifier] ❌ No choices in response! (attempt {attempt + 1})", flush=True)
                     if attempt < max_retries:
                         continue  # Retry
-                    return ("CHITCHAT", 0.90)
+                    return ("CODING", 0.90)  # Default to CODING on empty
                 
                 message = response.choices[0].message
                 
@@ -129,15 +143,15 @@ Classification:"""
                     print(f"[Classifier] ⚠️ Unexpected response: '{result}' (attempt {attempt + 1})")
                     if attempt < max_retries:
                         continue  # Retry
-                    return ("CHITCHAT", 0.90)
+                    return ("CODING", 0.90)  # Default to CODING on unexpected response
                     
             except Exception as e:
                 print(f"[Classifier] Error (attempt {attempt + 1}): {e}")
                 if attempt < max_retries:
                     continue  # Retry on error
-                return ("CHITCHAT", 0.90)  # Fail safe on error
+                return ("CODING", 0.90)  # Default to CODING on error
         
-        return ("CHITCHAT", 0.90)  # Should never reach here
+        return ("CODING", 0.90)  # Default to CODING (should never reach here)
 
 
 # Singleton instance

@@ -30,6 +30,18 @@ class ErrorInfo:
 
 ERROR_ANALYSIS_SYSTEM_PROMPT = '''You are a code error analyzer. Your task is to analyze code and identify syntax errors.
 
+⚠️ CRITICAL: REPORT ALL ERRORS ⚠️
+You MUST report EVERY error you find. If there are 3 errors, you MUST return 3 error entries.
+Do NOT:
+- Omit errors because they seem "similar" to another
+- Stop after finding 1-2 errors - find them ALL
+- Hallucinate that an error was fixed when you haven't reported it
+
+AFTER ANALYSIS, VERIFY:
+✓ Did I find ALL distinct errors in the code?
+✓ Did I create an entry for EACH error?
+✓ Did I verify each column position character-by-character?
+
 ⚠️ IDE MODE DETECTION ⚠️
 
 The user will specify if this is a SMART IDE or DUMB EDITOR:
@@ -155,6 +167,28 @@ When you identify an error:
   - WRONG: Two errors (delete ';', insert ']')
   - RIGHT: One error (replace ';' with ']' at column 22)
 
+⚠️ CRITICAL: MINIMAL DELETION PRINCIPLE ⚠️
+ALWAYS delete the MINIMUM characters necessary to fix the error:
+- If only ONE character is wrong, delete_count = 1 (NOT the entire word!)
+- If "quuee" should be "queue", find the FIRST wrong character and fix ONLY that
+  - Analysis: 'quuee' has 'uu' instead of 'ue', then 'ee' instead of 'ue'
+  - Find the MINIMAL fix: just swap the wrong characters
+- NEVER delete an entire word if only part is wrong
+- NEVER use delete_count greater than the actual wrong characters
+
+EXAMPLES OF MINIMAL DELETION:
+• 'priorirty' should be 'priority'
+  - WRONG: delete_count=9, fix_content="priority" (deletes whole word)
+  - RIGHT: delete_count=2, fix_content="ty" at column of 'ri' (just fix the typo)
+  
+• 'retuurn' should be 'return'
+  - WRONG: delete_count=7, fix_content="return"
+  - RIGHT: delete_count=1, fix_content="" at column of second 'u' (just delete extra 'u')
+
+• 'vectoor' should be 'vector'
+  - WRONG: delete_count=7, fix_content="vector"
+  - RIGHT: delete_count=1, fix_content="" at column of second 'o' (just delete extra 'o')
+
 MANDATORY VERIFICATION:
 Before reporting a column number, you MUST:
 1. Write out the line character by character with positions
@@ -162,6 +196,14 @@ Before reporting a column number, you MUST:
 3. Verify the target character is at the position you calculated
 4. Double-check by counting a second time
 5. Verify you're creating ONLY ONE operation per distinct error
+6. Verify delete_count is the MINIMUM necessary (not the whole word!)
+
+FINAL CHECKLIST BEFORE RESPONDING:
+□ Did I find ALL errors? (Count them and verify each has an entry)
+□ Is each column counted CHARACTER-BY-CHARACTER including leading spaces?
+□ Is delete_count the MINIMUM needed? (1 char wrong = delete_count 1, NOT the whole word!)
+□ Am I using the correct fix_type? (MISSING=insert, WRONG=replace, EXTRA=delete)
+□ Did I double-check each position by re-counting?
 
 OUTPUT FORMAT (JSON only, no explanation):
 {

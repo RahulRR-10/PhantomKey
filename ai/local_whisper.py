@@ -3,12 +3,20 @@
 # ============================================================
 # Local ASR using faster-whisper for sub-second latency.
 # Rolling window transcription with partial transcript support.
+# Supports CPU (int8) and GPU (float16) acceleration.
 # ============================================================
 
 import numpy as np
 import threading
 from typing import Optional, Tuple
 from collections import deque
+
+# Import GPU utilities for device detection
+try:
+    from utils.gpu_utils import get_device_for_whisper, detect_gpu
+    GPU_UTILS_AVAILABLE = True
+except ImportError:
+    GPU_UTILS_AVAILABLE = False
 
 
 class LocalWhisper:
@@ -17,16 +25,17 @@ class LocalWhisper:
     
     Design:
     - Model: base.en (or small.en for better accuracy)
-    - Compute: INT8 on CPU (fast enough for real-time)
+    - Compute: INT8 on CPU (fast), FLOAT16 on GPU (faster)
     - Rolling buffer: Last 3-5 seconds of audio
     - Transcription: Every 0.5s window arrival
+    - GPU: Auto-detected via gpu_utils, graceful fallback to CPU
     """
     
     def __init__(
         self,
         model_size: str = "base.en",
-        device: str = "cpu",
-        compute_type: str = "int8",
+        device: str = "auto",
+        compute_type: str = "auto",
         buffer_duration: float = 4.0,
         sample_rate: int = 16000
     ):
@@ -35,16 +44,36 @@ class LocalWhisper:
         
         Args:
             model_size: Whisper model ("tiny.en", "base.en", "small.en")
-            device: "cpu" or "cuda"
-            compute_type: "int8" (fast) or "float16" (if GPU)
+            device: "auto" (use gpu_utils), "cpu", or "cuda"
+            compute_type: "auto" (based on device), "int8" (CPU), "float16" (GPU)
             buffer_duration: Rolling buffer size in seconds
             sample_rate: Audio sample rate
         """
         self.model_size = model_size
-        self.device = device
-        self.compute_type = compute_type
         self.buffer_duration = buffer_duration
         self.sample_rate = sample_rate
+        
+        # Resolve device and compute type
+        if device == "auto" or compute_type == "auto":
+            if GPU_UTILS_AVAILABLE:
+                resolved_device, resolved_compute = get_device_for_whisper()
+                self.device = resolved_device if device == "auto" else device
+                self.compute_type = resolved_compute if compute_type == "auto" else compute_type
+            else:
+                # Fallback to CPU if gpu_utils not available
+                self.device = "cpu" if device == "auto" else device
+                self.compute_type = "int8" if compute_type == "auto" else compute_type
+        else:
+            self.device = device
+            self.compute_type = compute_type
+        
+        # Validate compute type matches device
+        if self.device == "cpu" and self.compute_type == "float16":
+            print("[LocalWhisper] Warning: float16 not optimal for CPU, using int8")
+            self.compute_type = "int8"
+        elif self.device != "cpu" and self.compute_type == "int8":
+            # int8 works on GPU but float16 is faster
+            print("[LocalWhisper] Note: Using int8 on GPU, float16 would be faster")
         
         self.buffer_samples = int(buffer_duration * sample_rate)
         
@@ -74,15 +103,31 @@ class LocalWhisper:
                 # Disable symlinks warning on Windows (use copy mode instead)
                 os.environ['HF_HUB_DISABLE_SYMLINKS_WARNING'] = '1'
                 
-                print(f"[LocalWhisper] Loading model: {self.model_size} ({self.compute_type})...")
+                device_info = f"{self.device}" + (f" ({self.compute_type})" if self.compute_type else "")
+                print(f"[LocalWhisper] Loading model: {self.model_size} on {device_info}...")
                 
-                # Try to load model with error handling for Windows permission issues
+                # Try to load model with error handling
                 try:
                     self.model = WhisperModel(
                         self.model_size,
                         device=self.device,
                         compute_type=self.compute_type
                     )
+                except RuntimeError as cuda_err:
+                    # CUDA-specific errors - fallback to CPU
+                    error_msg = str(cuda_err).lower()
+                    if "cuda" in error_msg or "cublas" in error_msg or "cudnn" in error_msg:
+                        print(f"[LocalWhisper] GPU error: {cuda_err}")
+                        print("[LocalWhisper] Falling back to CPU...")
+                        self.device = "cpu"
+                        self.compute_type = "int8"
+                        self.model = WhisperModel(
+                            self.model_size,
+                            device="cpu",
+                            compute_type="int8"
+                        )
+                    else:
+                        raise
                 except (OSError, PermissionError) as pe:
                     # Windows symlink permission issue - try with local_files_only if model exists
                     print(f"[LocalWhisper] Permission error, attempting local cache reload...")
@@ -94,6 +139,21 @@ class LocalWhisper:
                             local_files_only=True
                         )
                         print(f"[LocalWhisper] Loaded from local cache successfully")
+                    except RuntimeError as cache_cuda_err:
+                        # CUDA error even with cache - fallback to CPU
+                        error_msg = str(cache_cuda_err).lower()
+                        if "cuda" in error_msg or "cublas" in error_msg:
+                            print(f"[LocalWhisper] GPU error on cache load, falling back to CPU")
+                            self.device = "cpu"
+                            self.compute_type = "int8"
+                            self.model = WhisperModel(
+                                self.model_size,
+                                device="cpu",
+                                compute_type="int8",
+                                local_files_only=True
+                            )
+                        else:
+                            raise
                     except Exception:
                         # If that fails, suggest running as admin or enabling Developer Mode
                         print(f"[LocalWhisper] Failed to load model: {pe}")
@@ -104,7 +164,7 @@ class LocalWhisper:
                         print("  3. OR run Python as Administrator")
                         return False
                 
-                print(f"[LocalWhisper] Model loaded successfully")
+                print(f"[LocalWhisper] ✓ Model loaded on {self.device} ({self.compute_type})")
                 return True
                 
             except ImportError:
@@ -113,6 +173,22 @@ class LocalWhisper:
                 return False
             except Exception as e:
                 print(f"[LocalWhisper] Failed to load model: {e}")
+                # Last resort fallback to CPU
+                if self.device != "cpu":
+                    print("[LocalWhisper] Attempting CPU fallback...")
+                    try:
+                        from faster_whisper import WhisperModel
+                        self.device = "cpu"
+                        self.compute_type = "int8"
+                        self.model = WhisperModel(
+                            self.model_size,
+                            device="cpu",
+                            compute_type="int8"
+                        )
+                        print(f"[LocalWhisper] ✓ Fallback successful - running on CPU")
+                        return True
+                    except Exception as fallback_err:
+                        print(f"[LocalWhisper] CPU fallback also failed: {fallback_err}")
                 return False
     
     def is_model_loaded(self) -> bool:

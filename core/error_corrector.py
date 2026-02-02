@@ -6,6 +6,7 @@
 # ============================================================
 
 import time
+import winsound
 from typing import Optional, List, TYPE_CHECKING
 from dataclasses import dataclass
 
@@ -14,6 +15,7 @@ if TYPE_CHECKING:
 
 from utils.code_extractor import CodeExtractor, ExtractionResult
 from utils.position_mapper import PositionMapper
+from utils.cursor_extractor import WebIDECursorExtractor
 from ai.error_analyzer import ErrorAnalyzer, ErrorInfo
 from ai.api_client import AIClient
 from utils.input_injector import (
@@ -63,7 +65,9 @@ class ErrorCorrector:
         ai_client: AIClient,
         port: int = 9222,
         countdown: int = 3,
-        ghost_hand: Optional["GhostHand"] = None
+        ghost_hand: Optional["GhostHand"] = None,
+        selenium_driver=None,
+        debug: bool = False
     ):
         """
         Initialize the Error Corrector.
@@ -73,12 +77,17 @@ class ErrorCorrector:
             port: Chrome remote debugging port (default: 9222)
             countdown: Seconds before code extraction (default: 3)
             ghost_hand: Optional GhostHand instance for ghost-hand style fix injection
+            selenium_driver: Optional Selenium WebDriver for cursor teleportation
+            debug: Enable debug mode with beeps
         """
         self.ai_client = ai_client
         self.extractor = CodeExtractor(port=port)
         self.analyzer = ErrorAnalyzer(ai_client)
         self.countdown = countdown
         self.ghost_hand = ghost_hand
+        self.selenium_driver = selenium_driver
+        self.cursor_teleporter = WebIDECursorExtractor(selenium_driver) if selenium_driver else None
+        self.debug = debug
     
     def run(self) -> CorrectionResult:
         r"""
@@ -110,6 +119,14 @@ class ErrorCorrector:
         
         print(f"  [OK] Extracted {len(extraction.original_code)} chars via {extraction.method_used}")
         print(f"  [OK] Platform: {extraction.platform}")
+        
+        # ========================================
+        # Update cursor teleporter to use extractor's driver
+        # (The extractor's driver is connected to the correct tab)
+        # ========================================
+        if self.extractor.driver:
+            self.cursor_teleporter = WebIDECursorExtractor(self.extractor.driver)
+            print(f"  [OK] Cursor teleporter connected to {extraction.platform} tab")
         
         # ========================================
         # Stage 2: Build position map
@@ -151,7 +168,7 @@ class ErrorCorrector:
         # ========================================
         # Stage 3: Analyze errors with GPT-4.1
         # ========================================
-        print("\n[3/5] Analyzing code with GPT-4.1...")
+        print("\n[3/5] Analyzing code with GPT-5.2...")
         language = self._detect_language(clean_code, extraction.platform)
         print(f"  [OK] Detected language: {language}")
         
@@ -185,6 +202,7 @@ class ErrorCorrector:
         
         for error_idx in range(total_errors_found):
             error = remaining_errors[error_idx]
+            is_last_error = (error_idx == total_errors_found - 1)
             
             print(f"\n{'='*60}")
             print(f"[4/5] Processing Error {error_idx + 1}/{total_errors_found}")
@@ -365,9 +383,9 @@ class ErrorCorrector:
             # Adjust right_presses for INSERT operations based on content type
             if error.fix_type == "insert":
                 if error.fix_content.startswith('\n'):
-                    # For content starting with '\n': right = target - leading_spaces - 1
+                    # For content starting with '\n': right = target - leading_spaces
                     leading_spaces = nav_plan['first_non_ws_col'] - 1
-                    nav_plan['right_presses'] = lookup_col - leading_spaces - 1
+                    nav_plan['right_presses'] = lookup_col - leading_spaces
                     nav_plan['total_keystrokes'] = nav_plan['down_presses'] + (1 if nav_plan['use_home'] else 0) + nav_plan['right_presses']
                 elif error.fix_content.endswith('\n'):
                     # For content ending with '\n', check if target is at first non-ws position
@@ -421,15 +439,15 @@ class ErrorCorrector:
                     print(f"    Original: {repr(original_content)}")
                     print(f"    Cleaned: {repr(error.fix_content)}")
             
-            self._navigate_and_fix_with_plan(nav_plan, error, actual_backspace_count)
+            self._navigate_and_fix_with_plan(nav_plan, error, actual_backspace_count, target_line=lookup_line, target_col=lookup_col, is_last_error=is_last_error)
             errors_fixed += 1
             print(f"  ✓ Successfully fixed error {error_idx + 1}/{total_errors_found}")
             
             # Add a small delay between fixing errors
             if error_idx < total_errors_found - 1:
-                print(f"\n  ⏸️  Pausing before next error (1.5 seconds)...")
+                print(f"\n  ⏸️  Pausing before next error (0.5 seconds)...")
                 print(f"  (Allowing editor to update before re-extraction)")
-                time.sleep(1.5)
+                time.sleep(0.5)
         
         # Final summary
         print(f"\n{'='*60}")
@@ -445,21 +463,15 @@ class ErrorCorrector:
             message=f"Fixed {errors_fixed}/{total_errors_found} error(s)"
         )
     
-    def _navigate_and_fix_with_plan(self, nav_plan: dict, error: ErrorInfo, actual_backspace_count: int = None) -> None:
+    def _navigate_with_keys(self, nav_plan: dict) -> None:
         """
-        Navigate to error position using navigation plan and apply fix.
+        Navigate to position using keyboard keys (fallback method).
         
-        Navigation Strategy:
-        1. Ctrl+Home → go to (1,1) - start of document
-        2. Down Arrow × N → reach target line
-        3. Home key → jump to first non-whitespace character (skip leading spaces)
-        4. Right Arrow × M → reach exact column
-        5. Apply fix based on fix_type (insert/delete/replace)
+        This is the robotic but reliable navigation method using arrow keys.
+        Used when Selenium/teleport is not available.
         
         Args:
             nav_plan: Navigation plan from PositionMapper.get_navigation_plan()
-            error: ErrorInfo object with fix instructions
-            actual_backspace_count: Actual number of backspaces needed (accounts for tabs)
         """
         # Step 1: Go to start of document
         print("  > Step 1: Pressing Ctrl+Home...")
@@ -499,12 +511,65 @@ class ErrorCorrector:
             time.sleep(0.1)
         else:
             print("  > Step 4: (already at target column)")
+
+    def _navigate_and_fix_with_plan(self, nav_plan: dict, error: ErrorInfo, actual_backspace_count: int = None, target_line: int = None, target_col: int = None, is_last_error: bool = False) -> None:
+        """
+        Navigate to error position using navigation plan and apply fix.
+        
+        Navigation Strategy (with teleport - preferred):
+        1. Use JavaScript injection to teleport cursor directly to position
+        2. Apply fix based on fix_type (insert/delete/replace)
+        
+        Navigation Strategy (fallback - key-based):
+        1. Ctrl+Home → go to (1,1) - start of document
+        2. Down Arrow × N → reach target line
+        3. Home key → jump to first non-whitespace character (skip leading spaces)
+        4. Right Arrow × M → reach exact column
+        5. Apply fix based on fix_type (insert/delete/replace)
+        
+        Args:
+            nav_plan: Navigation plan from PositionMapper.get_navigation_plan()
+            error: ErrorInfo object with fix instructions
+            actual_backspace_count: Actual number of backspaces needed (accounts for tabs)
+            target_line: Target line number for teleport (1-indexed)
+            target_col: Target column number for teleport (1-indexed)
+            is_last_error: Whether this is the last error being fixed
+        """
+        # ============================================================
+        # TELEPORT MODE: Use JavaScript injection for instant cursor positioning
+        # ============================================================
+        # Debug info
+        teleporter_exists = self.cursor_teleporter is not None
+        teleporter_enabled = self.cursor_teleporter.enabled if self.cursor_teleporter else False
+        print(f"  > [DEBUG] Teleporter exists: {teleporter_exists}, enabled: {teleporter_enabled}")
+        print(f"  > [DEBUG] Target position: line={target_line}, col={target_col}")
+        
+        if self.cursor_teleporter and self.cursor_teleporter.enabled and target_line and target_col:
+            print(f"  > 🚀 TELEPORT MODE: Jumping directly to ({target_line}, {target_col})...")
+            
+            teleport_success = self.cursor_teleporter.set_cursor_position(target_line, target_col)
+            
+            if teleport_success:
+                print(f"  > ✓ Cursor teleported successfully!")
+                time.sleep(0.1)  # Brief pause for editor to stabilize
+            else:
+                print(f"  > ⚠ Teleport failed, falling back to key-based navigation...")
+                self._navigate_with_keys(nav_plan)
+        else:
+            # ============================================================
+            # FALLBACK: Key-based navigation (robotic but reliable)
+            # ============================================================
+            if not self.cursor_teleporter or not self.cursor_teleporter.enabled:
+                print("  > ℹ Teleport unavailable (no Selenium driver), using key navigation...")
+            else:
+                print("  > ℹ Using key-based navigation...")
+            self._navigate_with_keys(nav_plan)
         
         time.sleep(0.1)
         
         # Ensure window focus with a small click or pause
-        print("\\n  ⏸️  Pausing for window focus (1 second)...")
-        time.sleep(1.0)
+        print("\\n  ⏸️  Pausing for window focus (0.3 seconds)...")
+        time.sleep(0.3)
         
         # Step 5: Apply fix based on type
         print(f"\\n  🔧 Applying Fix:")
@@ -512,19 +577,36 @@ class ErrorCorrector:
         # ============================================================
         # Ghost Hand Mode: Load content into buffer for user to type
         # ============================================================
-        if self.ghost_hand and error.fix_type in ["insert", "replace"]:
+        if self.ghost_hand and error.fix_type in ["insert", "replace", "delete"]:
             if error.fix_type == "replace":
-                # For replace: first delete the old content automatically
+                # For replace: include backspaces in ghost hand buffer
                 backspace_count = actual_backspace_count if actual_backspace_count is not None else error.delete_count
                 print(f"    Fix type: REPLACE (Ghost Hand Mode)")
-                print(f"    Deleting: {backspace_count} char(s) (automatic)")
-                send_backspace(backspace_count)
-                time.sleep(0.1)
+                print(f"    Will delete: {backspace_count} char(s) via ghost hand")
+                # Prepend backspace characters to fix content for ghost hand
+                backspace_prefix = '\b' * backspace_count  # \b = backspace character
+                fix_content = backspace_prefix + error.fix_content
+            elif error.fix_type == "delete":
+                # For delete: only backspaces, no content to add
+                backspace_count = actual_backspace_count if actual_backspace_count is not None else error.delete_count
+                print(f"    Fix type: DELETE (Ghost Hand Mode)")
+                print(f"    Will delete: {backspace_count} char(s) via ghost hand")
+                fix_content = '\b' * backspace_count  # Only backspaces
             else:
                 print(f"    Fix type: INSERT (Ghost Hand Mode)")
+                fix_content = error.fix_content
+                
+                # Trim leading spaces after initial \n (auto-indent will handle it)
+                if fix_content.startswith('\n'):
+                    # Find first non-space character after \n
+                    rest = fix_content[1:]  # Skip the \n
+                    trimmed_rest = rest.lstrip(' \t')
+                    if trimmed_rest != rest:
+                        spaces_trimmed = len(rest) - len(trimmed_rest)
+                        print(f"    Trimming {spaces_trimmed} leading spaces after \\n (auto-indent)")
+                        fix_content = '\n' + trimmed_rest
             
-            # Load fix content into ghost hand buffer
-            fix_content = error.fix_content
+            # Load fix content into ghost hand buffer (includes backspaces if replace)
             print(f"    Content to type: {repr(fix_content)}")
             print(f"    Loading {len(fix_content)} chars into ghost hand buffer...")
             
@@ -533,6 +615,13 @@ class ErrorCorrector:
             self.ghost_hand.buffer.load(fix_content)
             if was_paused:
                 self.ghost_hand.resume()
+            
+            # Beep when LAST error's ghost hand is loaded (in debug mode)
+            if is_last_error and hasattr(self, 'debug') and self.debug:
+                try:
+                    winsound.Beep(1000, 300)  # High success beep when ready
+                except:
+                    pass
             
             print(f"    👻 Ghost Hand active - start typing to inject fix!")
             print(f"    (Press any keys to substitute with fix content)")
@@ -563,13 +652,15 @@ class ErrorCorrector:
             # Safety Buffer: Keep vacuum mode active to absorb accidental keys
             # ============================================================
             # Ghost hand is still active with empty buffer = vacuum mode absorbs all keys
-            # Wait briefly to absorb any accidental keypresses before pausing
-            print(f"    🛡️  Absorbing any extra keystrokes (2 sec safety buffer)...")
-            time.sleep(2.0)  # 2 seconds in vacuum mode to absorb accidental keys
+            # Wait briefly to absorb any accidental keypresses
+            print(f"    🛡️  Absorbing any extra keystrokes (1 sec safety buffer)...")
+            time.sleep(1.0)  # 1 second in vacuum mode to absorb accidental keys
             print(f"    ✓ Safety buffer complete!")
             
-            # Pause ghost hand after fix is done
-            self.ghost_hand.pause()
+            # Only pause ghost hand after the LAST error is done
+            # Keep it in vacuum mode between errors to absorb accidental keystrokes
+            if is_last_error:
+                self.ghost_hand.pause()
         
         # ============================================================
         # Direct Injection Mode: Automatic keystroke injection (no ghost hand)
