@@ -32,6 +32,7 @@ class ProcessorState:
 
 # Timing constants
 PAUSE_DETECTION_THRESHOLD = 3.0  # Seconds of silence to trigger classification
+TRANSCRIPT_HISTORY_DURATION = 20.0  # Seconds of transcript history to keep for screenshot context
 
 
 class AudioProcessor:
@@ -97,6 +98,11 @@ class AudioProcessor:
         self._action_lock = threading.Lock()
         self._executing = False
         
+        # Transcript history for screenshot context (last 20 seconds)
+        # List of (timestamp, transcript_text) tuples
+        self._transcript_history: list[tuple[float, str]] = []
+        self._transcript_history_lock = threading.Lock()
+        
         self.stats = {
             "transcriptions": 0,
             "coding_instructions": 0,
@@ -132,8 +138,15 @@ class AudioProcessor:
         print("[AudioProcessor] Stopped")
     
     def pause(self) -> None:
-        """Pause processing."""
+        """
+        Pause processing immediately.
+        
+        This method is called when screenshot hotkey is pressed to ensure
+        the hotkey handler takes priority over audio classification.
+        """
         self._paused = True
+        # Reset state machine to IDLE so we start fresh after resume
+        self._state = ProcessorState.IDLE
         self.whisper.clear_buffer()
         self._audio_buffer = ""
         self._last_transcript = ""
@@ -157,6 +170,76 @@ class AudioProcessor:
     def get_stats(self) -> dict:
         """Get processing statistics."""
         return dict(self.stats)
+    
+    def _record_transcript_to_history(self, transcript: str) -> None:
+        """
+        Record a transcript to the rolling history buffer.
+        Keeps only the last TRANSCRIPT_HISTORY_DURATION seconds of transcripts.
+        
+        Args:
+            transcript: The transcribed text to record
+        """
+        if not transcript or not transcript.strip():
+            return
+        
+        current_time = time.time()
+        
+        with self._transcript_history_lock:
+            # Add new transcript with timestamp
+            self._transcript_history.append((current_time, transcript.strip()))
+            
+            # Remove transcripts older than TRANSCRIPT_HISTORY_DURATION seconds
+            cutoff_time = current_time - TRANSCRIPT_HISTORY_DURATION
+            self._transcript_history = [
+                (ts, text) for ts, text in self._transcript_history
+                if ts >= cutoff_time
+            ]
+    
+    def get_recent_transcript(self, since_timestamp: float = None) -> str:
+        """
+        Get the transcript history from a specific timestamp or the last 20 seconds.
+        Used to provide audio context when screenshots are deployed.
+        
+        Args:
+            since_timestamp: Optional timestamp to get transcripts since.
+                           If None, returns last TRANSCRIPT_HISTORY_DURATION seconds.
+        
+        Returns:
+            Combined transcript text from the specified time range, or empty string.
+        """
+        current_time = time.time()
+        
+        with self._transcript_history_lock:
+            if not self._transcript_history:
+                return ""
+            
+            # Determine cutoff time
+            if since_timestamp is not None:
+                cutoff_time = since_timestamp
+            else:
+                cutoff_time = current_time - TRANSCRIPT_HISTORY_DURATION
+            
+            # Collect transcripts since cutoff, avoiding duplicates
+            seen_texts = set()
+            relevant_transcripts = []
+            
+            for ts, text in self._transcript_history:
+                if ts >= cutoff_time and text not in seen_texts:
+                    relevant_transcripts.append(text)
+                    seen_texts.add(text)
+            
+            if not relevant_transcripts:
+                return ""
+            
+            # Combine transcripts, removing redundant overlapping text
+            # Since transcripts may overlap, we just join with spaces
+            combined = " ".join(relevant_transcripts)
+            
+            # Clean up any double spaces
+            while "  " in combined:
+                combined = combined.replace("  ", " ")
+            
+            return combined.strip()
     
     def _transcription_loop(self) -> None:
         """
@@ -188,8 +271,19 @@ class AudioProcessor:
                     time.sleep(2.0)
                     continue
                 
+                # Check pause flag again before potentially blocking transcription
+                if self._paused:
+                    time.sleep(0.05)
+                    continue
+                
                 # Transcribe current buffer
                 transcript = self.whisper.transcribe()
+                
+                # Check pause flag immediately after transcription (screenshot takes priority)
+                if self._paused:
+                    time.sleep(0.05)
+                    continue
+                
                 current_time = time.time()
                 
                 # Periodic heartbeat for debug mode (every 5 seconds)
@@ -207,6 +301,10 @@ class AudioProcessor:
                 
                 # Update transcription stats
                 self.stats["transcriptions"] += 1
+                
+                # Record transcript to history buffer (for screenshot context)
+                # This happens regardless of state machine - always track recent audio
+                self._record_transcript_to_history(transcript)
                 
                 # ─────────────────────────────────────────────────────────
                 # STATE MACHINE LOGIC
@@ -252,9 +350,25 @@ class AudioProcessor:
                         print(f"Buffer: {self._audio_buffer}")
                         print(f"{'='*70}\n")
                         
+                        # Check if paused before classification (screenshot hotkey takes priority)
+                        if self._paused:
+                            if self.debug:
+                                print("[AudioProcessor] ⏸ Paused before classification - aborting")
+                            self._state = ProcessorState.RESET
+                            continue
+                        
                         # Send to GPT-5.2 classifier
                         if self.groq_classifier and self._audio_buffer.strip():
                             classification, confidence = self.groq_classifier.classify(self._audio_buffer)
+                            
+                            # Check if paused AFTER classification (screenshot hotkey takes priority)
+                            # This ensures we don't execute if user pressed screenshot during classification
+                            if self._paused:
+                                if self.debug:
+                                    print("[AudioProcessor] ⏸ Paused after classification - aborting execution")
+                                self._state = ProcessorState.RESET
+                                continue
+                            
                             print(f"[AudioProcessor] 🔍 GPT-5.2 result: {classification} ({confidence:.0%})")
                             
                             if classification == "CODING":

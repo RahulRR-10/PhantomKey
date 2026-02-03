@@ -645,12 +645,13 @@ class ContextBrain:
             print("="*60)
             
             # Build coding messages with context
-            # Prioritize audio_context over instruction
-            final_instruction = audio_context or instruction
+            # Note: audio_context here is the hint from recent audio (last 20 seconds)
+            # This is different from a direct audio command - it's just contextual hints
             coding_messages = build_coding_messages(
                 vision_context,
-                instruction=final_instruction,
-                programmatic_context=programmatic_context
+                instruction=instruction,  # User's explicit instruction (if any)
+                programmatic_context=programmatic_context,
+                audio_hint=audio_context  # Audio hint from last 20 seconds (optional)
             )
             
             # Generate code (don't sanitize yet - need raw for analysis)

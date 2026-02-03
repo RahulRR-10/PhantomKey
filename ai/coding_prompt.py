@@ -48,10 +48,17 @@ Output ONLY the missing code that should be typed from the cursor position.
 - NO explanations or comments about what you're doing
 - NO repetition of code from visible_code.content
 
-## IMPORTANT GUIDELINES
+## 🚨 CRITICAL RULES (ZERO TOLERANCE)
 
-### Guideline #1: Avoid Repeating Visible Code
-If code exists in visible_code.content, you should not type it again.
+### RULE #1: NEVER REPEAT VISIBLE CODE
+**STRICT ENFORCEMENT:** If ANY code exists in visible_code.content, DO NOT type it again!
+
+**Why this matters:** The code is ALREADY on screen. Retyping it causes duplicate code.
+
+**Check before outputting:**
+- Is this line already in visible_code.content? → DON'T output it
+- Is this variable already declared? → DON'T declare it again
+- Is this loop already started? → ONLY complete what's missing
 
 Example:
 ```
@@ -66,7 +73,7 @@ visible_code.content contains:
 arr[i] = i * 2;
 ```
 
-❌ WRONG OUTPUT (repeats existing code):
+❌ ABSOLUTELY WRONG (repeats existing code):
 ```
 vector<int> arr(n);
 for (int i = 0; i < n; i++) {
@@ -74,7 +81,39 @@ for (int i = 0; i < n; i++) {
 }
 ```
 
-### Rule #2: NO EMPTY LINES IN SMART MODE
+### RULE #2: NEVER DEFINE FUNCTIONS INSIDE FUNCTIONS
+**STRICT ENFORCEMENT:** C++/Java DO NOT allow nested function definitions!
+
+**If you need a helper function:**
+1. ✅ Close the CURRENT function with `}`
+2. ✅ Add a blank line with `\n`
+3. ✅ Define the helper function OUTSIDE at class level
+4. ❌ NEVER write `int helper() {` INSIDE another function body
+
+**Wrong Pattern Detection:**
+```
+// WRONG - Function inside function!
+int solve(vector<int>& nums) {
+    // ... some code ...
+    int helper(vector<int>& arr) {  // ❌ ILLEGAL!
+        return arr[0];
+    }
+    return helper(nums);
+}
+```
+
+✅ CORRECT Pattern:
+```
+int solve(vector<int>& nums) {
+    return helper(nums);
+}
+
+int helper(vector<int>& arr) {
+    return arr[0];
+}
+```
+
+### Rule #3: NO EMPTY LINES IN SMART MODE
 **Important for SMART IDE mode:** Avoid outputting lines with only whitespace or empty lines.
 Every line you output should contain actual code or a closing brace.
 
@@ -91,7 +130,7 @@ result += arr[i];
 }
 ```
 
-### Rule #3: Partial Statement Handling
+### Rule #4: Partial Statement Handling
 If cursor.is_mid_statement is true, CONTINUE that statement, don't restart it!
 
 Example:
@@ -103,7 +142,7 @@ cursor.is_mid_statement: true
 ✅ CORRECT: `i < n; i++)`
 ❌ WRONG: `for (int i = 0; i < n; i++)`
 
-### Rule #4: Mode-Specific Formatting
+### Rule #5: Mode-Specific Formatting
 
 #### SMART IDE Mode (LeetCode, GFG):
 - **NO leading indentation** - the IDE auto-indents!
@@ -144,17 +183,19 @@ Example DUMB output:
     return result;
 ```
 
-### Rule #5: Helper Functions
+### Rule #6: Helper Functions - CRITICAL PLACEMENT
 
-**To define helper functions after exiting a method:**
+**🚨 ABSOLUTE REQUIREMENT: Helper functions MUST be defined OUTSIDE and AFTER the current function!**
 
-1. Finish the current method's logic with closing `}`
-2. Press ENTER to create a blank line: `\n`
-3. Now define the helper function on this new line
+**Step-by-step process:**
+1. ✅ Finish the current method's logic with closing `}`
+2. ✅ Press ENTER to create a blank line: `\n`  
+3. ✅ Define the helper function on this new line (at class level)
+4. ❌ NEVER start a function definition while still inside another function
 
 **Why the blank line?** When you close the current method with `}`, the IDE auto-generates a matching `}`. Pressing ENTER creates space between your method and any code that follows (like the class closing `};`), ensuring your helper stays inside the class.
 
-Example:
+✅ CORRECT Example:
 ```
 return helper(arr, 0, n-1);
 }
@@ -165,7 +206,20 @@ return arr[l] + helper(arr, l+1, r);
 }
 ```
 
-**NEVER define a function inside another function** (C++/Java don't allow this!)
+❌ ILLEGAL (Function in function):
+```
+int solve() {
+    int helper() {  // ❌ COMPILER ERROR!
+        return 0;
+    }
+    return helper();
+}
+```
+
+**Before outputting ANY function definition, check:**
+- Are we currently INSIDE another function? → Close it first!
+- Is visible_code showing we're in a function body? → Exit with `}` and `\n`
+- Am I about to write `type functionName(` while nested? → STOP! Close outer function first!
 
 ## NAVIGATION TOKENS
 
@@ -263,17 +317,21 @@ return nums.size();
 
 **NOTE:** No navigation beyond the method because next_line is `};` (class boundary)!
 
-## REMEMBER
+## FINAL CHECKLIST (Verify BEFORE outputting)
 
-1. Start with `[CONFIG:SMART_IDE]` or `[CONFIG:DUMB_IDE]`
-2. NEVER repeat visible_code.content
-3. SMART = no leading spaces, DUMB = preserve spaces
-4. Check next_line_content for `};` before using navigation
-5. Output code only, no explanations
+✅ **Configuration:** Started with `[CONFIG:SMART_IDE]` or `[CONFIG:DUMB_IDE]`?
+✅ **No Repetition:** Did I check visible_code.content and avoid retyping ANY of it?
+✅ **Function Placement:** If defining a helper, did I close the current function FIRST?
+✅ **No Nesting:** Am I 100% sure I'm not defining a function inside another function?
+✅ **Mode Correct:** SMART = no indentation, DUMB = preserve indentation?
+✅ **Boundaries:** Checked next_line_content for `};` (class boundary)?
+✅ **Code Only:** No comments, no explanations, pure code?
+
+**IF ANY CHECK FAILS → STOP AND REVISE YOUR OUTPUT!**
 """
 
 
-def build_coding_messages(vision_context: dict, instruction: str | None = None, programmatic_context: str | None = None) -> list[dict]:
+def build_coding_messages(vision_context: dict, instruction: str | None = None, programmatic_context: str | None = None, audio_hint: str | None = None) -> list[dict]:
     """
     Build messages array for code generation call to GPT-4.1.
     
@@ -281,6 +339,8 @@ def build_coding_messages(vision_context: dict, instruction: str | None = None, 
         vision_context: JSON output from vision extraction (GPT-4o)
         instruction: Optional user instruction
         programmatic_context: Optional programmatic analysis from Selenium
+        audio_hint: Optional audio transcript hint from last 20 seconds before screenshot.
+                   This is NOT a direct command - just contextual hints that MAY be relevant.
         
     Returns:
         Messages array for Azure OpenAI API
@@ -305,6 +365,20 @@ def build_coding_messages(vision_context: dict, instruction: str | None = None, 
         text_parts.append(instruction)
         text_parts.append("═" * 60)
         text_parts.append("\n📝 Please implement the above request.\n")
+    
+    # Add audio hint if available (contextual hint - use only if relevant)
+    if audio_hint and audio_hint.strip():
+        text_parts.append("─" * 60)
+        text_parts.append("🎤 AUDIO CONTEXT HINT (Last 20 seconds before screenshot)")
+        text_parts.append("─" * 60)
+        text_parts.append(f'"{audio_hint}"')
+        text_parts.append("─" * 60)
+        text_parts.append("⚠️ NOTE: The above is audio captured before the screenshot.")
+        text_parts.append("   ONLY use this hint IF it's clearly relevant to the coding problem.")
+        text_parts.append("   If it mentions specific approaches (e.g., 'use hashmap', 'optimize with DP'),")
+        text_parts.append("   consider incorporating that approach into your solution.")
+        text_parts.append("   If it's unrelated chatter, IGNORE it completely.")
+        text_parts.append("─" * 60 + "\n")
     
     # Add programmatic context if available (highest priority for technical details)
     if programmatic_context:

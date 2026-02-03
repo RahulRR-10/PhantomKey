@@ -100,7 +100,7 @@ AUDIO_PAUSE_THRESHOLD = 1.0        # Seconds of silence before buffer reset
 AUDIO_ENERGY_THRESHOLD = 0.01      # Minimum audio energy to consider
 
 # Whisper model settings
-AUDIO_WHISPER_MODEL = "base.en"    # tiny.en = fastest, base.en = more accurate
+AUDIO_WHISPER_MODEL = "medium.en"    # tiny.en = fastest, base.en = more accurate
 AUDIO_WHISPER_BUFFER = 2.0         # Buffer duration in seconds (reduced for faster response)
 
 # ============================================================
